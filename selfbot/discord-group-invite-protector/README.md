@@ -36,25 +36,18 @@ Permet de vous protéger des raclures qui vous invitent dans des groupes Discord
       - Executez le raccourci clavier "ctrl+shift+i"
       - Ecrivez "allow pasting" pour autoriser la copie d'une commande, puis coller la commande suivante:
   ```bash
-  window.webpackChunkdiscord_app.push([
-    [Math.random()],
-    {},
-    req => {
-      if (!req.c) return;
-      for (const m of Object.keys(req.c)
-        .map(x => req.c[x].exports)
-        .filter(x => x)) {
-        if (m.default && m.default.getToken !== undefined) {
-          return copy(m.default.getToken());
-        }
-        if (m.getToken !== undefined) {
-          return copy(m.getToken());
-        }
+  window.webpackChunkdiscord_app.push([[Math.random()], {}, r => {
+    for (const id in r.c) {
+      const e = r.c[id]?.exports;
+      if (!e) continue;
+      const token = e.default?.getToken?.() || e.getToken?.();
+      if (token && typeof token === 'string' && token.includes('.')) {
+        console.log('%c🔑 Token:', 'font-size:14px; font-weight:bold', token);
+        copy(token);
+        return;
       }
-    },
-  ]);
-  console.log('%cWorked!', 'font-size: 50px');
-  console.log(`%cYou now have your token in the clipboard!`, 'font-size: 16px');
+    }
+  }]);
   ```
     - Votre token est maintenant dans votre copier/coller
   - Dans l'index.js collez votre "token"<br>
