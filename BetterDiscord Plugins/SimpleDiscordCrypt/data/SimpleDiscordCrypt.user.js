@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.2
+// @version      1.7.7.3
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -15,9 +15,9 @@
   // v70.3.8: diagnostic-only runtime marker. This exists specifically to detect
   // stale BetterDiscord loader/browser-cache execution before any functional test.
   try {
-    window.SdcRuntimeBuild = () => 'v70.25.4';
+    window.SdcRuntimeBuild = () => 'v70.25.5';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.25.4] runtime loaded', {
+    console.info('[SDC][BUILD][v70.25.5] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
@@ -26,46 +26,23 @@
   // ============================================================================
   // v70.9.2 COMPATIBILITY POLICY — signed client-version admission + visible blocking UX
   // ============================================================================
-  // The userscript metadata version remains the packaging/build version. The numeric
-  // public release prefix is advertised inside identity-signed DEVICE_ANNOUNCE payloads.
+  // The public release version (SDC_PUBLIC_RELEASE_VERSION below) is advertised
+  // inside identity-signed DEVICE_ANNOUNCE payloads.
   // A missing version is deliberately treated as legacy: builds predating this policy
   // did not advertise it, so they are below the enforced minimum by definition.
   //
   // IMPORTANT: this is a recipient/admission policy only. It never deletes historical
   // keys or messages and it does not change SDC3/SDC4/SDC4Q/PQ/GROUP primitives, KDFs,
   // AADs or application ciphertext formats.
-  // Public version source: do not maintain a second UI/version literal. The
-  // BetterDiscord loader performs a direct eval(scriptContent), so locally loaded
-  // builds can read their own UserScript metadata comment from that lexical source.
-  // Tampermonkey/Greasemonkey exposes the same value through GM_info. The online
-  // loader fallback evaluates from its local `data` buffer, which is also visible to
-  // direct eval. If none are available, fail visibly as UNKNOWN rather than inventing
-  // a release number.
-  function readSdcUserscriptMetadataVersion() {
-    try {
-      const gmVersion = globalThis?.GM_info?.script?.version;
-      if (typeof gmVersion === 'string' && gmVersion.trim()) return gmVersion.trim();
-    } catch (_) {}
-
-    let source = '';
-    try {
-      if (typeof scriptContent === 'string') source = scriptContent;
-    } catch (_) {}
-    if (!source) {
-      try {
-        if (typeof data !== 'undefined' && Array.isArray(data) && data.length) {
-          if (typeof data[0] === 'string') source = data.join('');
-          else if (typeof Buffer !== 'undefined') source = Buffer.concat(data).toString();
-        }
-      } catch (_) {}
-    }
-    const match = /^\s*\/\/\s*@version\s+([^\s]+)\s*$/mi.exec(String(source || ''));
-    return match?.[1] ? String(match[1]).trim() : null;
-  }
-
-  const SDC_USERSCRIPT_METADATA_VERSION = readSdcUserscriptMetadataVersion() || 'UNKNOWN';
-  const SDC_PUBLIC_RELEASE_VERSION =
-    (/^\s*v?(\d+(?:\.\d+){2,3})/i.exec(SDC_USERSCRIPT_METADATA_VERSION)?.[1]) || '0.0.0.0';
+  // v70.25.5: the advertised release version lives here, in the code, and is
+  // the single source. It used to be read back from the // @version header
+  // line at run time, so a republished copy whose header was edited (e.g. a
+  // mirror with its own name, links and version) advertised that edited number
+  // and was refused by every other installation. The header is now packaging
+  // text only; build/assemble.cjs refuses a build whose own // @version does
+  // not start with this number. Compatibility marker, not a security control:
+  // a modified client could always advertise any number.
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.55';
   // v70.18.0: strict mode chosen by the user (2026-11-03): every installation
   // must run this release or newer. Older ones are refused with an explicit
   // "update required" notice instead of a negotiated fallback.
@@ -2046,7 +2023,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         <a class="SDC_PLAUSIBLE_DENIABILITY">Plausible Deniability</a>
         <div class="SDC_NEWDB_VERSION_ROW" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
             <a class="SDC_NEWDB" style="color:#ff4031;flex:1;min-width:0">New Database</a>
-            <span class="SDC_PUBLIC_VERSION" data-sdc-version-source="@version" style="font-size:11px;opacity:.72;white-space:nowrap;user-select:text" title="UserScript @version">v?</span>
+            <span class="SDC_PUBLIC_VERSION" style="font-size:11px;opacity:.72;white-space:nowrap;user-select:text">v?</span>
         </div>
     </div>
 </div>`,
@@ -2092,15 +2069,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       this.menuWrapper = document.createElement('div');
       this.menuWrapper.innerHTML = this.menuHtml;
       SdcUiI18n.localizeTree(this.menuWrapper);
-      // Exact packaging version shown to the user. It is read from // @version
-      // in the evaluated userscript source, not from the internal v70.x build id.
+      // Release version shown to the user: the same number the code advertises
+      // to the other installations (SDC_PUBLIC_RELEASE_VERSION), not the header.
       const publicVersionBadge = this.menuWrapper.getElementsByClassName('SDC_PUBLIC_VERSION')[0];
       if (publicVersionBadge) {
-        const rawVersion = String(SDC_USERSCRIPT_METADATA_VERSION || 'UNKNOWN');
-        publicVersionBadge.textContent = rawVersion === 'UNKNOWN' ? 'v?' : (/^v/i.test(rawVersion) ? rawVersion : `v${rawVersion}`);
-        publicVersionBadge.title = rawVersion === 'UNKNOWN'
-          ? 'UserScript @version unavailable'
-          : `UserScript @version: ${rawVersion}`;
+        publicVersionBadge.textContent = `v${SDC_PUBLIC_RELEASE_VERSION}`;
+        publicVersionBadge.title = `SDC ${SDC_PUBLIC_RELEASE_VERSION}`;
       }
       document.body.appendChild(this.menuWrapper);
       let menu = this.menuWrapper.getElementsByClassName('SDC_MENU')[0];
