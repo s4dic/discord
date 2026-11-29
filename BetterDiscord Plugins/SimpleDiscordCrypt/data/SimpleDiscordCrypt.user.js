@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.3
+// @version      1.7.7.4
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.25.5';
+    window.SdcRuntimeBuild = () => 'v70.25.7';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.25.5] runtime loaded', {
+    console.info('[SDC][BUILD][v70.25.7] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.55';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.57';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -28118,7 +28118,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     try { SecureComposer.toast(text, 'error'); } catch (_) {}
   }
   async function promptPendingPeerDevice(accountId, record, channelId = null) {
-    if (!record || record.revokedAt || !deviceTrustIsPending(record)) return false;
+    if (!record || record.revokedAt || !deviceTrustIsPending(record) || peerDeviceIsObsoletePending(record)) return false;
     const key = String(accountId);
     const now = Date.now();
     if (now - Number(DeviceTrustPromptShown.get(key) || 0) < 30 * 60 * 1000) return false;
@@ -28147,9 +28147,18 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       .sort((a, b) => Number(b.firstSeen || 0) - Number(a.firstSeen || 0) || String(a.deviceId).localeCompare(String(b.deviceId)))
       .slice(0, SDC_IDENTITY_VERIFY_MAX_DEVICES);
   }
+  function peerDeviceIsObsoletePending(record) {
+    return !!record && !record.revokedAt && deviceTrustIsPending(record) &&
+      typeof record.sdcClientVersion === 'string' && !!record.sdcClientVersion.trim() &&
+      !sdcDeviceRecordMeetsMinimumVersion(record);
+  }
+  function obsoletePendingPeerDevices(accountId) {
+    return Object.values(getDeviceAccountRegistry(String(accountId), false)?.devices || {})
+      .filter((record) => peerDeviceIsObsoletePending(record));
+  }
   function peerHasDevicesToReverify(accountId) {
     return Object.values(getDeviceAccountRegistry(String(accountId), false)?.devices || {})
-      .some((record) => record && !record.revokedAt && deviceTrustIsPending(record));
+      .some((record) => record && !record.revokedAt && deviceTrustIsPending(record) && !peerDeviceIsObsoletePending(record));
   }
   function identityVerifyDeviceEntry(accountId, deviceId, signingPublicKey) {
     return { accountId: String(accountId), deviceId: String(deviceId), signingPublicKey: String(signingPublicKey) };
@@ -28428,7 +28437,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     if (!record) return '';
     if (record.revokedAt) return '';
     switch (record.deviceTrust) {
-      case 'pending': return own ? '⏳ NOT VALIDATED' : '⏳ identity to verify again';
+      case 'pending': return own ? '⏳ NOT VALIDATED' : (peerDeviceIsObsoletePending(record) ? '⛔ old version: to revoke or update' : '⏳ identity to verify again');
       case 'validated': return '✅ validated';
       case 'accepted': return '✅ verified with the identity';
       case 'first-contact': return 'first contact';
@@ -47273,18 +47282,29 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   }
 
   function mentionSuggestions(query) {
-    const q = String(query || '').toLowerCase();
+    // v70.25.6: every name the user sees counts (server nickname, friend
+    // nickname, display name, username); accents and case do not matter and a
+    // word inside a name counts. Same rule as filterSecureMentionCandidates.
+    const fold = (value) => String(value || '').normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().trim();
+    const q = fold(query);
     const scored = [];
     for (const candidate of mentionCandidates) {
-      const display = String(candidate.displayName || '').toLowerCase();
-      const username = String(candidate.username || '').toLowerCase();
       const id = String(candidate.id || '');
+      const names = (Array.isArray(candidate.names) && candidate.names.length ? candidate.names : [candidate.displayName, candidate.username])
+        .filter((name) => typeof name === 'string').slice(0, 4);
       let score = 0;
       if (!q) score = 1;
       else if (id === q) score = 100;
-      else if (username === q || display === q) score = 90;
-      else if (username.startsWith(q) || display.startsWith(q)) score = 70;
-      else if (username.includes(q) || display.includes(q)) score = 40;
+      else {
+        for (const raw of names) {
+          const name = fold(raw);
+          if (!name) continue;
+          if (name === q) score = Math.max(score, 90);
+          else if (name.startsWith(q)) score = Math.max(score, 70);
+          else if (name.split(/[\s._-]+/u).some((word) => word && word.startsWith(q))) score = Math.max(score, 60);
+          else if (name.includes(q)) score = Math.max(score, 40);
+        }
+      }
       if (score) scored.push({ candidate, score });
     }
     scored.sort((a,b) => b.score-a.score || String(a.candidate.displayName).localeCompare(String(b.candidate.displayName)));
@@ -59359,15 +59379,24 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           for (const [key, user] of Object.entries(users)) ids.add(String(user?.id || key || ''));
         } catch (_) {}
       }
+      let memberStore = null, relationshipStore = null;
+      if (channel?.guild_id) { try { memberStore = BdApi?.Webpack?.getStore?.('GuildMemberStore'); } catch (_) {} }
+      try { relationshipStore = BdApi?.Webpack?.getStore?.('RelationshipStore'); } catch (_) {}
+      const text = (value) => typeof value === 'string' ? value.trim() : '';
       const out = [];
       for (const userId of ids) {
         if (!/^[0-9]{1,32}$/.test(userId)) continue;
         let user = null;
         try { user = Discord.getUser(userId); } catch (_) {}
         if (!user) continue;
-        const username = String(user.username || userId);
-        const displayName = String(user.global_name || user.displayName || username);
-        out.push({ id: userId, username, displayName });
+        const username = text(user.username) || userId;
+        const globalName = text(user.globalName) || text(user.global_name) || text(user.displayName);
+        let serverNick = '', friendNick = '';
+        try { serverNick = text(memberStore?.getMember?.(String(channel.guild_id), userId)?.nick); } catch (_) {}
+        try { friendNick = text(relationshipStore?.getNickname?.(userId)); } catch (_) {}
+        const displayName = serverNick || friendNick || globalName || username;
+        const names = [...new Set([serverNick, friendNick, globalName, username].filter(Boolean))];
+        out.push({ id: userId, username, displayName, names });
         if (out.length >= 1200) break;
       }
       out.sort((a, b) => a.displayName.localeCompare(b.displayName));
@@ -59497,21 +59526,29 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return { start, end, query };
     },
     filterSecureMentionCandidates(candidates, query) {
-      const q = String(query || '').toLowerCase();
+      const fold = (value) => String(value || '').normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().trim();
+      const q = fold(query);
       const scored = [];
       for (const candidate of Array.from(candidates || [])) {
-        const display = String(candidate.displayName || '').toLowerCase();
-        const username = String(candidate.username || '').toLowerCase();
         const id = String(candidate.id || '');
+        const names = Array.isArray(candidate.names) && candidate.names.length
+          ? candidate.names : [candidate.displayName, candidate.username];
         let score = 0;
         if (!q) score = 1;
         else if (id === q) score = 100;
-        else if (username === q || display === q) score = 90;
-        else if (username.startsWith(q) || display.startsWith(q)) score = 70;
-        else if (username.includes(q) || display.includes(q)) score = 40;
+        else {
+          for (const raw of names) {
+            const name = fold(raw);
+            if (!name) continue;
+            if (name === q) score = Math.max(score, 90);
+            else if (name.startsWith(q)) score = Math.max(score, 70);
+            else if (name.split(/[\s._-]+/u).some((word) => word && word.startsWith(q))) score = Math.max(score, 60);
+            else if (name.includes(q)) score = Math.max(score, 40);
+          }
+        }
         if (score) scored.push({ ...candidate, score });
       }
-      scored.sort((a,b) => b.score-a.score || a.displayName.localeCompare(b.displayName));
+      scored.sort((a,b) => b.score-a.score || String(a.displayName).localeCompare(String(b.displayName)));
       return scored.slice(0, 8).map(({score, ...candidate}) => candidate);
     },
     hideSecureMentionPopup() {
@@ -67647,8 +67684,14 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           try { deviceCodes.push({ record, code: await devicePairingCode(userId, record.deviceId, record.signingPublicKey) }); } catch (_) {}
         }
         const unsignedDevices = Object.values(getDeviceAccountRegistry(String(userId), false)?.devices || {})
-          .filter((record) => record && !record.revokedAt && deviceTrustIsPending(record) && typeof record.signingPublicKey !== 'string');
+          .filter((record) => record && !record.revokedAt && deviceTrustIsPending(record) && typeof record.signingPublicKey !== 'string' && !peerDeviceIsObsoletePending(record));
         const unsignedPending = unsignedDevices.length > 0;
+        const obsoleteDevices = obsoletePendingPeerDevices(userId);
+        const obsoleteBlock = obsoleteDevices.length
+          ? `<div class="SDC_INFO_WARN"><p><strong>⛔ ${pickUi('Old installation to remove', 'Ancienne installation à retirer')}</strong></p><p>${pickUi(
+              `${HtmlEscape(displayName)} still has an installation with an old version of SDC: ${obsoleteDevices.map((record) => `<code>${HtmlEscape(String(record.deviceId).slice(0, 8))}…</code> (${HtmlEscape(String(record.sdcClientVersion))})`).join(', ')}. It receives nothing and no verification can cover it. Your messages reach ${HtmlEscape(displayName)}'s other devices normally. ${HtmlEscape(displayName)} should update it or revoke it: Device Manager → "Obsolete devices" → "Revoke selected devices".`,
+              `${HtmlEscape(displayName)} a encore une installation avec une ancienne version de SDC : ${obsoleteDevices.map((record) => `<code>${HtmlEscape(String(record.deviceId).slice(0, 8))}…</code> (${HtmlEscape(String(record.sdcClientVersion))})`).join(', ')}. Elle ne reçoit rien et aucune vérification ne peut la couvrir. Tes messages arrivent normalement sur les autres appareils de ${HtmlEscape(displayName)}. ${HtmlEscape(displayName)} doit la mettre à jour ou la révoquer : Device Manager → « Appareils obsolètes » → « Révoquer les appareils sélectionnés ».`)}</p></div>`
+          : '';
         const reverifyBlock = status === IDENTITY_TRUST.VERIFIED && peer.reverifyRequired && !devicesToApprove.length && !unsignedPending
           ? `<div class="SDC_INFO_WARN"><p><strong>🟠 ${pickUi('Verify again', 'À revérifier')}</strong></p><p>${pickUi(`This verification was made before it also covered ${HtmlEscape(displayName)}'s devices. Messages still work; do the question + secret once more so that a new device of ${HtmlEscape(displayName)} is announced to you.`,
               `Cette vérification date d'avant qu'elle couvre aussi les appareils de ${HtmlEscape(displayName)}. Les messages passent toujours ; refais une fois la question + secret, pour qu'un nouvel appareil de ${HtmlEscape(displayName)} te soit signalé.`)}</p></div>`
@@ -67683,6 +67726,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             ${previous}
             ${observedReplacement}
             ${devicesBlock}
+            ${obsoleteBlock}
             ${reverifyBlock}
             <h5>${hasObservedPeerIdentityReplacement(peer) ? 'Pinned/old Safety Number' : 'Safety Number'}</h5>
             <p style="font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:15px;letter-spacing:.04em;user-select:text!important"><strong>${HtmlEscape(safetyNumber)}</strong></p>
