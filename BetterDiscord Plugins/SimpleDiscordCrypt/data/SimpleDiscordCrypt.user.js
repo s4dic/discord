@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.4
+// @version      1.7.7.5
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.25.7';
+    window.SdcRuntimeBuild = () => 'v70.26.0';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.25.7] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.0] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.57';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.58';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -5227,7 +5227,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         LegacyDatabaseSnapshotsCreatedThisRun.add('SimpleDiscordCrypt-pre-v67-pbkdf2');
         console.log('[SDC][CRYPTO][v67.1.110] database:pre-v67-pbkdf2-backup-created');
       }
-      await Utils.StorageSave('SimpleDiscordCrypt', newDataBase);
+      await Utils.StorageSave(sdcProfileStorageKey(), newDataBase);
       DataBase = newDataBase;
       Cache.dbKey = newDbKey;
       Cache.keys = {};
@@ -5337,7 +5337,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         await Utils.StorageSave(backupKey, JSON.parse(JSON.stringify(DataBase)));
         LegacyDatabaseSnapshotsCreatedThisRun.add(backupKey);
       }
-      await Utils.StorageSave('SimpleDiscordCrypt', newDataBase);
+      await Utils.StorageSave(sdcProfileStorageKey(), newDataBase);
       DataBase = newDataBase;
       Cache.dbKey = newDbKey;
       Cache.keys = {};
@@ -5572,7 +5572,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   }
   async function deleteSdcPersistentStorageKey(key) {
     const id = String(key || '');
-    if (!id || id === 'SimpleDiscordCrypt') return false;
+    if (!id || isSdcProfileStorageKey(id)) return false;
     try {
       if (typeof GM_deleteValue === 'function') {
         GM_deleteValue(id);
@@ -5628,7 +5628,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const failed = [];
     for (const key of keys) {
       const id = String(key || '');
-      if (!id || id === 'SimpleDiscordCrypt') continue;
+      if (!id || isSdcProfileStorageKey(id)) continue;
       if (!exact.has(id) && !prefixes.some((prefix) => id.startsWith(prefix))) continue;
       if (await deleteSdcPersistentStorageKey(id)) removed.push(id);
       else failed.push(id);
@@ -6018,7 +6018,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       const snapshot = JSON.parse(JSON.stringify(DataBase));
       this.dbChanged = false;
       const job = (this.saveWriteTail || Promise.resolve()).catch(() => {})
-        .then(() => Utils.StorageSave('SimpleDiscordCrypt', snapshot));
+        .then(() => Utils.StorageSave(sdcProfileStorageKey(), snapshot));
       this.saveWriteTail = job.then(() => undefined, () => undefined);
       try { await job; }
       catch (error) { this.dbChanged = true; throw error; }
@@ -7039,6 +7039,350 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       `Import : ${lost.length} contact(s) vérifié(s) dans la sauvegarde ne le sont plus ici.${names}\n\nEnvoie cette fenêtre (ou la ligne console « [SDC][IMPORT][v70.21.2] import trust report ») au développeur.`), true).catch(() => {});
     return true;
   }
+  const SDC_LEGACY_PROFILE_STORAGE_KEY = 'SimpleDiscordCrypt';
+  const SDC_ACCOUNT_PROFILE_STORAGE_PREFIX = 'SimpleDiscordCryptProfileV1:';
+  const SDC_PROFILE_INDEX_STORAGE_KEY = 'SimpleDiscordCryptProfilesV1';
+  const SDC_ACCOUNT_ID_PATTERN = /^[0-9]{1,32}$/;
+  const SdcActiveProfile = {
+    accountId: null,
+    storageKey: SDC_LEGACY_PROFILE_STORAGE_KEY,
+    transferRequested: false,
+    loaded: false,
+    lastLoad: null,
+  };
+  function sdcProfileStorageKey() {
+    return SdcActiveProfile.storageKey || SDC_LEGACY_PROFILE_STORAGE_KEY;
+  }
+  function sdcAccountProfileStorageKey(accountId) {
+    const id = String(accountId || '');
+    if (!SDC_ACCOUNT_ID_PATTERN.test(id)) throw new Error('Invalid Discord account id for an SDC profile');
+    return SDC_ACCOUNT_PROFILE_STORAGE_PREFIX + id;
+  }
+  function isSdcProfileStorageKey(key) {
+    const id = String(key || '');
+    return id === SDC_LEGACY_PROFILE_STORAGE_KEY ||
+      (id.startsWith(SDC_ACCOUNT_PROFILE_STORAGE_PREFIX) && SDC_ACCOUNT_ID_PATTERN.test(id.slice(SDC_ACCOUNT_PROFILE_STORAGE_PREFIX.length)));
+  }
+  function sdcCurrentDiscordAccountId() {
+    try {
+      const id = String(Discord.getCurrentUser?.()?.id || '');
+      return SDC_ACCOUNT_ID_PATTERN.test(id) ? id : '';
+    } catch (_) { return ''; }
+  }
+  async function waitForSdcCurrentAccountId(timeoutMs = 20_000, stepMs = 250) {
+    const end = Date.now() + Math.max(0, Number(timeoutMs) || 0);
+    for (;;) {
+      const id = sdcCurrentDiscordAccountId();
+      if (id || Date.now() >= end) return id;
+      await new Promise((resolve) => setTimeout(resolve, stepMs));
+    }
+  }
+  async function loadSdcProfileIndex() {
+    let index = null;
+    try { index = await Utils.StorageLoad(SDC_PROFILE_INDEX_STORAGE_KEY); } catch (_) {}
+    const owner = String(index?.legacyOwner || '');
+    return { version: 1, legacyOwner: SDC_ACCOUNT_ID_PATTERN.test(owner) ? owner : null };
+  }
+  async function rememberSdcLegacyProfileOwner(accountId) {
+    const id = String(accountId || '');
+    if (!SDC_ACCOUNT_ID_PATTERN.test(id)) return false;
+    const index = await loadSdcProfileIndex();
+    if (index.legacyOwner === id) return false;
+    index.legacyOwner = id;
+    await Utils.StorageSave(SDC_PROFILE_INDEX_STORAGE_KEY, index);
+    console.log('[SDC][PROFILE][v70.26.0] owner of the existing SDC profile recorded', { accountId: id });
+    return true;
+  }
+  function sdcClearProfileOwner(record) {
+    if (!record || typeof record !== 'object' || isSealedDatabaseRecord(record)) return null;
+    const bound = String(record.identityBoundDiscordAccountId || '');
+    return SDC_ACCOUNT_ID_PATTERN.test(bound) ? bound : null;
+  }
+  async function resolveSdcProfileForAccount(accountId) {
+    const id = String(accountId || '');
+    let legacy = null;
+    try { legacy = await Utils.StorageLoad(SDC_LEGACY_PROFILE_STORAGE_KEY); } catch (_) {}
+    if (!SDC_ACCOUNT_ID_PATTERN.test(id))
+      return { accountId: null, storageKey: SDC_LEGACY_PROFILE_STORAGE_KEY, record: legacy, otherOwner: null };
+    const ownKey = sdcAccountProfileStorageKey(id);
+    let own = null;
+    try { own = await Utils.StorageLoad(ownKey); } catch (_) {}
+    if (own != null) return { accountId: id, storageKey: ownKey, record: own, otherOwner: null };
+    if (legacy == null) return { accountId: id, storageKey: ownKey, record: null, otherOwner: null };
+    const index = await loadSdcProfileIndex();
+    const owner = index.legacyOwner || sdcClearProfileOwner(legacy);
+    if (!owner || owner === id)
+      return { accountId: id, storageKey: SDC_LEGACY_PROFILE_STORAGE_KEY, record: legacy, otherOwner: null };
+    return { accountId: id, storageKey: ownKey, record: null, otherOwner: owner, legacyRecord: legacy };
+  }
+  function activateSdcProfile(resolution) {
+    SdcActiveProfile.accountId = resolution?.accountId || null;
+    SdcActiveProfile.storageKey = resolution?.storageKey || SDC_LEGACY_PROFILE_STORAGE_KEY;
+    console.log('[SDC][PROFILE][v70.26.0] SDC profile selected', {
+      accountId: SdcActiveProfile.accountId,
+      storage: SdcActiveProfile.storageKey === SDC_LEGACY_PROFILE_STORAGE_KEY ? 'existing' : 'per-account',
+    });
+  }
+  function sdcAccountLabel(accountId) {
+    const id = String(accountId || '');
+    let name = '';
+    try {
+      const user = Discord.getUser?.(id);
+      name = String(user?.globalName || user?.global_name || user?.username || '');
+    } catch (_) {}
+    return name ? `${name} (${id})` : id;
+  }
+  function showSdcProfileChoiceWindow(ownerAccountId, currentAccountId) {
+    const pick = (en, fr) => SdcUiI18n.pick(en, fr);
+    const owner = HtmlEscape(sdcAccountLabel(ownerAccountId));
+    const current = HtmlEscape(sdcAccountLabel(currentAccountId));
+    return new Promise((resolve) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'SDC_PROFILE_CHOICE';
+      wrapper.innerHTML = `<div class="sdc">
+<div class="sdc-cover"></div>
+<div class="sdc-overlay">
+    <div class="sdc-window" role="dialog" aria-modal="true" style="min-width:480px;max-width:620px">
+        <div style="margin:20px 20px 0"><h4>${pick('SDC profile of another account', 'Profil SDC d’un autre compte')}</h4></div>
+        <div style="margin:12px 20px;line-height:1.45">
+            <p>${pick(`The SDC profile on this Discord belongs to the account <strong>${owner}</strong>. You are connected as <strong>${current}</strong>.`,
+              `Le profil SDC de ce Discord appartient au compte <strong>${owner}</strong>. Tu es connecté avec le compte <strong>${current}</strong>.`)}</p>
+            <p>${pick('Each Discord account has its own SDC profile. Choose:', 'Chaque compte Discord a son propre profil SDC. Choisis :')}</p>
+            <ul style="margin:8px 0 8px 18px;list-style:disc">
+              <li><strong>${pick('Transfer this profile to this account', 'Transférer ce profil à ce compte')}</strong> — ${pick(
+                'if this is now your account: you keep your identity, keys, conversations and verifications. The other account no longer has an SDC profile on this Discord (if you use it again here, it gets a new one, and its contacts will see a new identity). Its database password is asked next.',
+                'si c’est maintenant ton compte : tu gardes ton identité, tes clés, tes conversations et tes vérifications. L’autre compte n’a plus de profil SDC sur ce Discord (s’il s’en sert encore ici, il en aura un nouveau, et ses contacts verront une nouvelle identité). Le mot de passe de ce profil est demandé ensuite.')}</li>
+              <li><strong>${pick('Create a separate profile', 'Créer un profil séparé')}</strong> — ${pick(
+                'this account gets its own new profile, with its own password and identity. The other account keeps its profile, untouched.',
+                'ce compte a son propre profil, neuf, avec son mot de passe et son identité. L’autre compte garde son profil, intact.')}</li>
+            </ul>
+        </div>
+        <div class="sdc-footer" style="padding:10px">
+            <button type="button" class="SDC_PROFILE_CANCEL sdc-lnkbtn"><p>${pick('Not now', 'Pas maintenant')}</p></button>
+            <button type="button" class="SDC_PROFILE_NEW sdc-rbtn" style="margin:0 4px">${pick('Create a separate profile', 'Créer un profil séparé')}</button>
+            <button type="button" class="SDC_PROFILE_TRANSFER sdc-btn">${pick('Transfer this profile', 'Transférer ce profil')}</button>
+        </div>
+    </div>
+</div>
+</div>`;
+      const done = (choice) => {
+        try { wrapper.remove(); } catch (_) {}
+        console.log('[SDC][PROFILE][v70.26.0] profile choice', { choice });
+        resolve(choice);
+      };
+      wrapper.querySelector('.SDC_PROFILE_TRANSFER')?.addEventListener('click', () => done('transfer'));
+      wrapper.querySelector('.SDC_PROFILE_NEW')?.addEventListener('click', () => done('new'));
+      wrapper.querySelector('.SDC_PROFILE_CANCEL')?.addEventListener('click', () => done('cancel'));
+      document.body.appendChild(wrapper);
+    });
+  }
+  function promptSdcTransferDuressPassword(errorText = '') {
+    const pick = (en, fr) => SdcUiI18n.pick(en, fr);
+    return new Promise((resolve) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'SDC_PROFILE_DURESS';
+      wrapper.innerHTML = `<div class="sdc">
+<div class="sdc-cover"></div>
+<div class="sdc-overlay">
+    <form class="sdc-window" style="min-width:480px;max-width:620px">
+        <div style="margin:20px 20px 0"><h4>${pick('Transfer: duress password', 'Transfert : mot de passe de contrainte')}</h4></div>
+        <div style="margin:12px 20px;line-height:1.45">
+            <p>${pick('This profile has a duress vault. It must move with the profile, otherwise your duress password would no longer work. Type your <strong>duress</strong> password (not your usual password).',
+              'Ce profil a un coffre de contrainte. Il doit suivre le profil, sinon ton mot de passe de contrainte ne marcherait plus. Tape ton mot de passe <strong>de contrainte</strong> (pas ton mot de passe habituel).')}</p>
+            ${errorText ? `<p style="color:var(--sdc-danger,#f23f43)">${HtmlEscape(errorText)}</p>` : ''}
+            <input class="SDC_PROFILE_DURESS_PASSWORD" type="password" autocomplete="off" style="width:100%;margin-top:8px">
+        </div>
+        <div class="sdc-footer" style="padding:10px">
+            <button type="button" class="SDC_PROFILE_DURESS_CANCEL sdc-lnkbtn"><p>${pick('Cancel the transfer', 'Annuler le transfert')}</p></button>
+            <button type="submit" class="sdc-btn">${pick('Transfer', 'Transférer')}</button>
+        </div>
+    </form>
+</div>
+</div>`;
+      const input = wrapper.querySelector('.SDC_PROFILE_DURESS_PASSWORD');
+      wrapper.querySelector('form')?.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const value = String(input?.value || '');
+        if (input) input.value = '';
+        try { wrapper.remove(); } catch (_) {}
+        resolve(value);
+      });
+      wrapper.querySelector('.SDC_PROFILE_DURESS_CANCEL')?.addEventListener('click', () => {
+        try { wrapper.remove(); } catch (_) {}
+        resolve(null);
+      });
+      document.body.appendChild(wrapper);
+      try { input?.focus(); } catch (_) {}
+    });
+  }
+  async function rebindDuressVaultToAccount(database, duressPassword, fromAccountId, toAccountId) {
+    const pd = database?.plausibleDeniability;
+    if (!pd?.enabled) return false;
+    const key = await deriveDuressVaultKey(duressPassword, pd.kdf);
+    let vault;
+    try {
+      const check = new Uint8Array(await Utils.AesDecrypt(key, Utils.Base64ToBytes(pd.check), 'db-duress-check'));
+      if (Utils.Utf8BytesToString(check) !== SDC_PD_CHECK_TEXT) throw new Error('wrong');
+      const clear = new Uint8Array(await Utils.AesDecrypt(key, Utils.Base64ToBytes(pd.vault), 'db-duress-vault'));
+      vault = JSON.parse(Utils.Utf8BytesToString(clear[0] === 0x7b ? clear : sdcUnpadFixedSize(clear)));
+    } catch (_) {
+      const error = new Error(SdcUiI18n.pick('This is not the duress password.', 'Ce n’est pas le mot de passe de contrainte.'));
+      error.code = 'SDC_PROFILE_TRANSFER_DURESS_PASSWORD';
+      throw error;
+    }
+    if (vault?.protocol !== SDC_PD_PROTOCOL || vault?.type !== 'DURESS_VAULT')
+      throw new Error('Duress Vault canonical context mismatch');
+    if (String(vault.accountId) !== String(fromAccountId))
+      throw new Error('Duress Vault belongs to a different Discord account');
+    vault.accountId = String(toAccountId);
+    if (vault.runtimeDatabase && typeof vault.runtimeDatabase === 'object')
+      vault.runtimeDatabase.identityBoundDiscordAccountId = String(toAccountId);
+    pd.vault = await encryptDuressVaultObject(key, vault);
+    return true;
+  }
+  async function rebindSdc4FileFsVaultToAccount(database, databaseKey, fromAccountId, toAccountId) {
+    const entries = database?.sdc4FileFsKeys;
+    if (entries === undefined) return 0;
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid file recovery vault');
+    const identityPublicKey = database?.localRootIdentity?.publicKey || database?.identityPublicKey;
+    if (!identityPublicKey) throw new Error('Invalid forward-secret file vault context');
+    const rootFingerprint = await identityFingerprint(Utils.Base64ToBytes(identityPublicKey));
+    const replacement = {};
+    let moved = 0;
+    for (const [id, stored] of Object.entries(entries)) {
+      const split = /^([0-9]{1,32})\|([A-Za-z0-9_-]{43})$/.exec(id);
+      if (!split) throw new Error('Invalid file recovery record binding');
+      if (isValidSdc4FileFsDescriptor(stored)) { replacement[id] = stored; continue; }
+      if (stored?.version !== 2 || typeof stored.envelope !== 'string' || !databaseKey)
+        throw new Error('Invalid sealed forward-secret file descriptor');
+      const oldContext = { version: 2, accountId: String(fromAccountId), rootFingerprint, channelId: split[1], bodyHash: split[2] };
+      let clear = null, next = null;
+      try {
+        clear = new Uint8Array(await Utils.AesDecrypt(databaseKey, Utils.Base64ToBytes(stored.envelope), SDC4_FILE_FS_VAULT_PURPOSE));
+        const payload = JSON.parse(Utils.Utf8BytesToString(clear));
+        if (canonicalJson(payload.context) !== canonicalJson(oldContext)) throw new Error('Sealed file vault context mismatch');
+        const row = normalizeSdc4FileFsDescriptors([payload.descriptor])[0];
+        if (!row || row.h !== split[2]) throw new Error('Sealed file vault hash mismatch');
+        next = Utils.StringToUtf8Bytes(canonicalJson({ context: { ...oldContext, accountId: String(toAccountId) }, descriptor: row }));
+        const envelope = await Utils.AesEncrypt(databaseKey, next, SDC4_FILE_FS_VAULT_PURPOSE);
+        replacement[id] = { version: 2, envelope: Utils.BytesToBase64(envelope), updatedAt: Number(stored.updatedAt) || Date.now() };
+        moved++;
+      } finally {
+        try { clear?.fill?.(0); } catch (_) {}
+        try { next?.fill?.(0); } catch (_) {}
+      }
+    }
+    database.sdc4FileFsKeys = replacement;
+    return moved;
+  }
+  async function transferSdcProfileToAccount(database, databaseKey, toAccountId, duressPassword = null) {
+    const to = String(toAccountId || '');
+    const from = String(database?.identityBoundDiscordAccountId || '');
+    if (!SDC_ACCOUNT_ID_PATTERN.test(to) || !SDC_ACCOUNT_ID_PATTERN.test(from))
+      throw new Error('Invalid account for an SDC profile transfer');
+    if (from === to) return { transferred: false };
+    if (database?.isEncrypted && !databaseKey) throw new Error('Unlock the profile before transferring it');
+    const copy = JSON.parse(JSON.stringify(database));
+    const files = await rebindSdc4FileFsVaultToAccount(copy, databaseKey, from, to);
+    let duress = false;
+    if (copy.plausibleDeniability?.enabled) {
+      if (!duressPassword) {
+        const error = new Error('The duress password is needed to transfer this profile');
+        error.code = 'SDC_PROFILE_TRANSFER_DURESS_PASSWORD';
+        throw error;
+      }
+      duress = await rebindDuressVaultToAccount(copy, duressPassword, from, to);
+    }
+    copy.identityBoundDiscordAccountId = to;
+    const selfPin = copy.peerIdentityKeys?.[to];
+    if (selfPin && (selfPin.publicKey === copy.identityPublicKey ||
+        (copy.localRootIdentity?.publicKey && selfPin.publicKey === copy.localRootIdentity.publicKey)))
+      delete copy.peerIdentityKeys[to];
+    copy.profileTransfers = [
+      ...(Array.isArray(copy.profileTransfers) ? copy.profileTransfers.slice(-9) : []),
+      { from, to, at: Date.now() },
+    ];
+    for (const field of Object.keys(database)) delete database[field];
+    Object.assign(database, copy);
+    try { SdcDuressDropCache.hash = null; SdcDuressDropCache.drop = null; } catch (_) {}
+    console.log('[SDC][PROFILE][v70.26.0] SDC profile transferred to the connected account', { from, to, files, duress });
+    return { transferred: true, from, to, files, duress };
+  }
+  async function reconcileSdcProfileOwnerAfterUnlock() {
+    if (DuressRuntime.active || !DataBase) return 'ok';
+    const current = sdcCurrentDiscordAccountId();
+    if (!current) return 'ok';
+    const bound = String(DataBase.identityBoundDiscordAccountId || '');
+    const legacy = sdcProfileStorageKey() === SDC_LEGACY_PROFILE_STORAGE_KEY;
+    if (!bound || bound === current) {
+      if (legacy) { try { await rememberSdcLegacyProfileOwner(current); } catch (_) {} }
+      SdcActiveProfile.accountId = current;
+      return 'ok';
+    }
+    if (legacy) { try { await rememberSdcLegacyProfileOwner(bound); } catch (_) {} }
+    let choice = SdcActiveProfile.transferRequested ? 'transfer' : await showSdcProfileChoiceWindow(bound, current);
+    SdcActiveProfile.transferRequested = false;
+    if (choice !== 'transfer') return choice;
+    let duressPassword = null, errorText = '';
+    for (;;) {
+      if (DataBase.plausibleDeniability?.enabled) {
+        duressPassword = await promptSdcTransferDuressPassword(errorText);
+        if (duressPassword == null) return 'cancel';
+      }
+      try {
+        await transferSdcProfileToAccount(DataBase, Cache.dbKey, current, duressPassword);
+        break;
+      } catch (error) {
+        if (error?.code !== 'SDC_PROFILE_TRANSFER_DURESS_PASSWORD' || !DataBase.plausibleDeniability?.enabled) throw error;
+        errorText = error.message;
+      }
+    }
+    Utils.dbChanged = true;
+    await Utils.SaveDb();
+    if (legacy) await rememberSdcLegacyProfileOwner(current);
+    SdcActiveProfile.accountId = current;
+    try {
+      BdApi?.UI?.showToast?.(SdcUiI18n.pick(
+        'SDC profile transferred to this account. Export a new backup: older backups belong to the other account.',
+        'Profil SDC transféré à ce compte. Exporte une nouvelle sauvegarde : les anciennes appartiennent à l’autre compte.'), { type: 'success', timeout: 10000 });
+    } catch (_) {}
+    return 'transferred';
+  }
+  const SdcAccountSwitchWatch = { timer: null, handling: false, lastSeen: null };
+  function installSdcAccountSwitchWatch(onSwitch, intervalMs = 1500) {
+    if (SdcAccountSwitchWatch.timer) return false;
+    SdcAccountSwitchWatch.timer = setInterval(() => {
+      if (SdcAccountSwitchWatch.handling) return;
+      const current = sdcCurrentDiscordAccountId();
+      const open = SdcActiveProfile.accountId;
+      if (!current || !open || current === open) return;
+      SdcAccountSwitchWatch.handling = true;
+      SdcAccountSwitchWatch.lastSeen = { from: open, to: current, at: Date.now() };
+      console.warn('[SDC][PROFILE][v70.26.0] Discord account changed: SDC locks this profile', { from: open, to: current });
+      Promise.resolve().then(() => onSwitch(open, current))
+        .catch((error) => console.error('[SDC][PROFILE][v70.26.0] account switch handling failed', error))
+        .finally(() => { SdcAccountSwitchWatch.handling = false; });
+    }, intervalMs);
+    try { SdcAccountSwitchWatch.timer?.unref?.(); } catch (_) {}
+    return true;
+  }
+  async function handleSdcDiscordAccountSwitch(fromAccountId, toAccountId) {
+    try {
+      BdApi?.UI?.showToast?.(SdcUiI18n.pick(
+        'Discord account changed: SDC locked the previous account\'s profile and opens the profile of this account.',
+        'Compte Discord changé : SDC a verrouillé le profil du compte précédent et ouvre celui de ce compte.'), { type: 'info', timeout: 8000 });
+    } catch (_) {}
+    if (SdcActiveProfile.loaded) {
+      await AutoLockManager.lock('account-switch', { force: true });
+      return true;
+    }
+    if (!UnlockWindow.domElement?.isConnected) return false;
+    try { UnlockWindow.Remove(); } catch (_) {}
+    SdcActiveProfile.accountId = null;
+    const last = SdcActiveProfile.lastLoad;
+    if (last) Utils.LoadDb(last.callback, last.failCallback);
+    return true;
+  }
   function Init(final) {
     Discord = {
       window: typeof unsafeWindow !== 'undefined' ? unsafeWindow : window,
@@ -7068,6 +7412,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       ResolveInitPromise({ Load, Unload });
     }, UnlockMessages);
     installImageZoom();
+    installSdcAccountSwitchWatch(handleSdcDiscordAccountSwitch);
     return 1;
   }
   function discoverDiscordModules(webpackUtil) {
@@ -7882,10 +8227,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     installRuntimeKeyExchangeUtils();
     const sdcRealStorageSave = Utils.StorageSave;
     Utils.StorageSave = async (key, value) => {
-      if (DuressRuntime.active && String(key) === 'SimpleDiscordCrypt') {
+      if (DuressRuntime.active && isSdcProfileStorageKey(key)) {
         return true;
       }
-      if (String(key) !== 'SimpleDiscordCrypt') return await sdcRealStorageSave(key, value);
+      if (!isSdcProfileStorageKey(key)) return await sdcRealStorageSave(key, value);
       if (SdcMainDatabasePersistenceFrozen && value !== SdcMainDatabaseImportTarget)
         throw new Error('Database import in progress; stale write rejected');
       const snapshot = value == null ? value : JSON.parse(JSON.stringify(value));
@@ -7910,14 +8255,45 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     });
     Object.assign(Utils, {
       LoadDb: function (callback, failCallback, reload) {
+        SdcActiveProfile.lastLoad = { callback, failCallback };
         (async () => {
           const selfTest = await this.CryptoSelfTest();
-          if (!reload) DataBase = await this.StorageLoad('SimpleDiscordCrypt');
+          if (!reload) {
+            const resolution = await resolveSdcProfileForAccount(await waitForSdcCurrentAccountId());
+            if (resolution.otherOwner) {
+              const choice = await showSdcProfileChoiceWindow(resolution.otherOwner, resolution.accountId);
+              if (choice === 'cancel') {
+                if (failCallback) failCallback();
+                return;
+              }
+              if (choice === 'transfer') {
+                resolution.storageKey = SDC_LEGACY_PROFILE_STORAGE_KEY;
+                resolution.record = resolution.legacyRecord;
+                SdcActiveProfile.transferRequested = true;
+              }
+            }
+            activateSdcProfile(resolution);
+            DataBase = resolution.record;
+          }
           if (DataBase != null) {
             Cache = { keys: {} };
             const finishLoad = async () => {
               if (DuressRuntime.active) {
                 if (callback) callback();
+                return;
+              }
+              const ownership = await reconcileSdcProfileOwnerAfterUnlock();
+              if (ownership === 'cancel') {
+                Cache.dbKey = null;
+                DataBase = null;
+                if (failCallback) failCallback();
+                return;
+              }
+              if (ownership === 'new') {
+                Cache.dbKey = null;
+                DataBase = null;
+                activateSdcProfile({ accountId: sdcCurrentDiscordAccountId(), storageKey: sdcAccountProfileStorageKey(sdcCurrentDiscordAccountId()) });
+                this.NewDb(callback, failCallback);
                 return;
               }
               if (selfTest.ok) await ensureIdentityKeys();
@@ -8283,7 +8659,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
                 operation.assertCurrent();
                 await SdcMainDatabaseWriteTail;
                 operation.assertCurrent();
-                await this.StorageSave('SimpleDiscordCrypt', imported);
+                await this.StorageSave(sdcProfileStorageKey(), imported);
                 importCommitted = true; committed = true;
                 const restartAllowed = operation.contextMatches();
                 try { eraseFreshDatabaseRuntimeSecrets(); }
@@ -8363,7 +8739,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
               await this.NewPersonalKey();
               await this.NewDhKeys();
               await ensureIdentityKeys();
-              await this.StorageSave('SimpleDiscordCrypt', newDataBase);
+              await this.StorageSave(sdcProfileStorageKey(), newDataBase);
               dbManager.dbChanged = false;
               committed = true;
               let purge = { removed: [], failed: [] };
@@ -8527,7 +8903,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             if (DataBase.localRootIdentity || DataBase.identityRotations)
               await rewrapLocalRootIdentityPrivate(DataBase, newDataBase,
                 DataBase.isEncrypted ? oldDbKey : null, enableProtection ? newDbKey : null);
-            await this.StorageSave('SimpleDiscordCrypt', newDataBase);
+            await this.StorageSave(sdcProfileStorageKey(), newDataBase);
             DataBase = newDataBase;
             Cache.dbKey = newDbKey;
             Cache.keys = {};
@@ -10377,7 +10753,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         Number(backup.dbCryptoVersion) !== SDC_DB_LEGACY_PBKDF2_VERSION ||
         backup.dbKdf !== 'PBKDF2-HMAC-SHA-256'
       ) throw new Error('Pre-v67 backup is not an authenticated PBKDF2 v2 database');
-      await Utils.StorageSave('SimpleDiscordCrypt', backup);
+      await Utils.StorageSave(sdcProfileStorageKey(), backup);
       return {
         restored: true,
         message: 'Encrypted v66 PBKDF2 database restored. Fully restart Discord before loading SDC again.',
@@ -17909,8 +18285,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       dbManager.saveDbTimeout = null;
     }
     const snapshot = JSON.parse(JSON.stringify(DataBase));
-    await Utils.StorageSave('SimpleDiscordCrypt', snapshot);
-    let persisted = await Utils.StorageLoad('SimpleDiscordCrypt');
+    await Utils.StorageSave(sdcProfileStorageKey(), snapshot);
+    let persisted = await Utils.StorageLoad(sdcProfileStorageKey());
     if (isSealedDatabaseRecord(persisted)) persisted = await unsealDatabaseRecord(persisted, Cache.dbKey);
     const persistedPd = persisted?.plausibleDeniability;
     const valid = persistedPd?.enabled === true &&
@@ -37139,7 +37515,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       config.ratchetHeaderEncryptionMigrationLastSource = 'kex-v3-generation-reset';
     }
     Utils.dbChanged = true;
-    await Utils.StorageSave('SimpleDiscordCrypt', DataBase);
+    await Utils.StorageSave(sdcProfileStorageKey(), DataBase);
     Utils.dbChanged = false;
     console.log('[SDC][RATCHET][v67.1.110] KEX generation advanced', {
       channelId,
@@ -66868,9 +67244,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       void this.lock(`idle:${reason}`);
       return true;
     },
-    async lock(reason = 'idle') {
+    async lock(reason = 'idle', options = null) {
       if (this.lockInProgress) return false;
-      if (!this.minutes || !autoLockDatabaseEligible()) return false;
+      const forced = options?.force === true;
+      if (!forced && (!this.minutes || !autoLockDatabaseEligible())) return false;
       this.lockInProgress = true;
       this.lastLockAt = Date.now();
       this.lastReason = String(reason || 'idle');
@@ -66993,6 +67370,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   }
   function Load() {
     Sdc4FileFsVaultRunning = true;
+    SdcActiveProfile.loaded = true;
     scheduleStartupChannelCacheRecovery(0);
     Discord.detour_enqueue = function () {
       const self = this;
@@ -68307,6 +68685,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   function Unload() {
     Sdc4FileFsVaultRunning = false;
     Sdc4FileFsVaultEpoch++;
+    SdcActiveProfile.loaded = false;
     clearSdc4FileFsRuntimeVaults();
     invalidateSelfHistoryRuntime();
     try { SdcBackupOperationUi.cancelCurrent(); } catch (_) {}
