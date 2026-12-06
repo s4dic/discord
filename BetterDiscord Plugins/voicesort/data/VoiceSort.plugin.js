@@ -1,8 +1,8 @@
 /**
  * @name VoiceSort
  * @author Sleek
- * @description Dans chaque dossier, affiche en haut le serveur qui a le plus de monde en vocal, sans bouger les autres. Option : faire pareil en dehors des dossiers. Affichage uniquement : ton rangement réel n'est jamais modifié.
- * @version 1.1.0
+ * @description Dans chaque dossier, affiche en haut le serveur où tu peux parler au plus de monde en vocal (non mutés, salons accessibles), sans bouger les autres. Option : faire pareil en dehors des dossiers. Affichage uniquement : ton rangement réel n'est jamais modifié.
+ * @version 1.1.1
  */
 
 /*
@@ -19,10 +19,14 @@ const STYLE_ID = PLUGIN + "-order";
 const ROOT_ATTR = "data-voicesort-root";
 const ANCHOR_ATTR = "data-voicesort-anchor";
 const VIEW_CHANNEL = 1n << 10n;
+const CONNECT = 1n << 20n;
+const MOVE_MEMBERS = 1n << 24n;
 
 const DEFAULTS = {
-    outsideFolders: false, // aussi remonter un serveur hors dossiers
-    ignoreAfk: true        // ne pas compter les gens dans le salon AFK
+    outsideFolders: false,   // aussi remonter un serveur hors dossiers
+    ignoreAfk: true,         // ne pas compter les gens dans le salon AFK
+    ignoreMuted: true,       // ne pas compter les gens mutés ou sourds
+    ignoreUnreachable: true  // ne pas compter les salons que tu ne peux pas rejoindre
 };
 
 const FOLDER_CONTAINER = '[id^="folder-items-"]';
@@ -46,6 +50,7 @@ module.exports = class VoiceSort {
         this.GuildStore = Webpack.getStore("GuildStore");
         this.ChannelStore = Webpack.getStore("ChannelStore");
         this.PermissionStore = Webpack.getStore("PermissionStore");
+        this.UserStore = Webpack.getStore("UserStore");
 
         if (!this.VoiceStateStore || !this.SortedGuildStore) {
             UI.showToast(PLUGIN + " : modules Discord introuvables, le plugin ne peut pas fonctionner.", { type: "error" });
@@ -79,29 +84,56 @@ module.exports = class VoiceSort {
         }, 250);
     }
 
-    // Nombre de personnes en vocal, en ne comptant que les salons que tu peux voir.
+    // Nombre de personnes en vocal avec qui tu pourrais parler.
     countInVoice(guildId) {
-        const states = this.VoiceStateStore.getVoiceStates?.(guildId) || {};
+        const states = Object.values(this.VoiceStateStore.getVoiceStates?.(guildId) || {});
         const afk = this.settings.ignoreAfk ? this.GuildStore?.getGuild(guildId)?.afkChannelId : null;
-        const visible = new Map();
+        const me = this.UserStore?.getCurrentUser()?.id;
+
+        // Occupation de chaque salon (tout le monde, muté ou pas) pour savoir s'il est plein.
+        const occupancy = new Map();
+        for (const s of states) {
+            if (s?.channelId) occupancy.set(s.channelId, (occupancy.get(s.channelId) || 0) + 1);
+        }
+
+        const reachable = new Map();
         let n = 0;
-        for (const s of Object.values(states)) {
+        for (const s of states) {
             const cid = s?.channelId;
-            if (!cid || cid === afk) continue;
-            if (!visible.has(cid)) visible.set(cid, this.canSee(cid));
-            if (visible.get(cid)) n++;
+            if (!cid || cid === afk || s.userId === me) continue;
+            if (this.settings.ignoreMuted && this.isMuted(s)) continue;
+            if (!reachable.has(cid)) reachable.set(cid, this.canReach(cid, occupancy.get(cid), states, me));
+            if (reachable.get(cid)) n++;
         }
         return n;
     }
 
-    canSee(channelId) {
+    // Muté (par lui-même ou par le serveur), sourd, ou spectateur muet d'une scène.
+    isMuted(s) {
+        return !!(s.selfMute || s.mute || s.selfDeaf || s.deaf || s.suppress);
+    }
+
+    // Un salon compte si tu peux le voir et, si l'option est active, le rejoindre.
+    canReach(channelId, occupants, states, me) {
         const channel = this.ChannelStore?.getChannel(channelId);
         if (!channel) return false;
-        try {
-            return this.PermissionStore ? this.PermissionStore.can(VIEW_CHANNEL, channel) : true;
-        } catch {
-            return true;
-        }
+        const can = perm => {
+            try {
+                return this.PermissionStore ? this.PermissionStore.can(perm, channel) : true;
+            } catch {
+                return true;
+            }
+        };
+
+        if (!can(VIEW_CHANNEL)) return false;
+        if (!this.settings.ignoreUnreachable) return true;
+        if (!can(CONNECT)) return false;
+
+        // Salon plein : inaccessible, sauf si tu y es déjà ou si tu peux déplacer des membres.
+        const limit = channel.userLimit || 0;
+        const alreadyIn = states.some(s => s.userId === me && s.channelId === channelId);
+        if (limit > 0 && occupants >= limit && !alreadyIn && !can(MOVE_MEMBERS)) return false;
+        return true;
     }
 
     // Le serveur avec le plus de monde (au moins 1). À égalité, le premier dans ton ordre.
@@ -192,6 +224,20 @@ module.exports = class VoiceSort {
                     name: "Aussi en dehors des dossiers",
                     note: "Remonte aussi en haut de la liste le serveur hors dossier qui a le plus de monde en vocal.",
                     value: this.settings.outsideFolders
+                },
+                {
+                    type: "switch",
+                    id: "ignoreMuted",
+                    name: "Ignorer les gens mutés",
+                    note: "Ne compte pas les personnes mutées, sourdes ou spectatrices d'une scène : seulement celles avec qui tu peux parler.",
+                    value: this.settings.ignoreMuted
+                },
+                {
+                    type: "switch",
+                    id: "ignoreUnreachable",
+                    name: "Ignorer les salons inaccessibles",
+                    note: "Ne compte pas les salons que tu ne peux pas rejoindre (pas la permission de te connecter, ou salon plein).",
+                    value: this.settings.ignoreUnreachable
                 },
                 {
                     type: "switch",
