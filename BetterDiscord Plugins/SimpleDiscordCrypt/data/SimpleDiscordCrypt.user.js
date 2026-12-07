@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.5
+// @version      1.7.7.6
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.0';
+    window.SdcRuntimeBuild = () => 'v70.26.2';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.0] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.2] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.58';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.60';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -6233,6 +6233,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       expiresAt: Date.now() + SDC_CONTROL_INTENT_TTL_MS,
       sends: 0,
     });
+    if (!SDC_BURST_AUTOMATIC_INTENT_SOURCES.has(String(source || ''))) noteSdcHumanSend(channelId);
     return token;
   }
   function sdcControlUserIntentValid(channelId, token) {
@@ -6313,6 +6314,70 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const key = String(channelId || '');
     SdcAutomaticControlLedger.set(key, [...sdcAutomaticControlRecent(key), Date.now()]);
     return 'automatic-budget';
+  }
+  const SDC_BURST_HUMAN_WINDOW_MS = 20 * 1000;
+  const SDC_BURST_HUMAN_ALLOWANCE = 24;
+  const SDC_BURST_UNATTENDED_WINDOW_MS = 60 * 1000;
+  const SDC_BURST_UNATTENDED_PER_CHANNEL = 6;
+  const SDC_BURST_AUTOMATIC_INTENT_SOURCES = new Set(['whitelisted-kex-response', 'pq-first-epoch-ack']);
+  const SDC_BURST_UNATTENDED_GLOBAL = 15;
+  const SdcOutboundBurstGuard = {
+    human: new Map(),
+    unattended: new Map(),
+    toastAt: new Map(),
+    blocked: 0,
+  };
+  function noteSdcHumanSend(channelId) {
+    const key = String(channelId || '');
+    if (!key) return;
+    SdcOutboundBurstGuard.human.set(key, { at: Date.now(), used: 0 });
+    while (SdcOutboundBurstGuard.human.size > 256)
+      SdcOutboundBurstGuard.human.delete(SdcOutboundBurstGuard.human.keys().next().value);
+  }
+  function sdcBurstUnattendedRecent(now) {
+    const cutoff = now - SDC_BURST_UNATTENDED_WINDOW_MS;
+    let total = 0;
+    for (const [key, times] of SdcOutboundBurstGuard.unattended) {
+      const recent = times.filter(at => at > cutoff);
+      if (recent.length) { SdcOutboundBurstGuard.unattended.set(key, recent); total += recent.length; }
+      else SdcOutboundBurstGuard.unattended.delete(key);
+    }
+    return total;
+  }
+  function assertSdcOutboundBurstAllowed(channelId, kind = 'technical') {
+    const key = String(channelId || '');
+    const now = Date.now();
+    if (typeof DuressRuntime !== 'undefined' && DuressRuntime?.active) return 'duress';
+    const human = SdcOutboundBurstGuard.human.get(key);
+    if (human && now - human.at < SDC_BURST_HUMAN_WINDOW_MS && human.used < SDC_BURST_HUMAN_ALLOWANCE) {
+      human.used += 1;
+      return 'after-human-send';
+    }
+    const total = sdcBurstUnattendedRecent(now);
+    const channelRecent = SdcOutboundBurstGuard.unattended.get(key) || [];
+    if (channelRecent.length < SDC_BURST_UNATTENDED_PER_CHANNEL && total < SDC_BURST_UNATTENDED_GLOBAL) {
+      SdcOutboundBurstGuard.unattended.set(key, [...channelRecent, now]);
+      return 'unattended';
+    }
+    SdcOutboundBurstGuard.blocked += 1;
+    console.error('[SDC][BURST][v70.26.2] technical message refused: too many in a row', {
+      channelId: key || null, kind, channelRecent: channelRecent.length, total,
+      afterHumanSend: !!human && now - human.at < SDC_BURST_HUMAN_WINDOW_MS,
+    });
+    if (now - (SdcOutboundBurstGuard.toastAt.get(key) || 0) > SDC_BURST_UNATTENDED_WINDOW_MS) {
+      SdcOutboundBurstGuard.toastAt.set(key, now);
+      try {
+        BdApi?.UI?.showToast?.(SdcUiI18n.pick(
+          'SDC stopped a series of automatic messages in this conversation (too many in a row). They resume with your next message.',
+          'SDC a arrêté une série de messages automatiques dans cette conversation (trop à la suite). Ils reprendront avec ton prochain message.'),
+        { type: 'warning', timeout: 8000 });
+      } catch (_) {}
+    }
+    const error = new Error(SdcUiI18n.pick(
+      'SDC refused to send: too many automatic messages in a row.',
+      'SDC a refusé l\'envoi : trop de messages automatiques à la suite.'));
+    error.code = 'SDC_OUTBOUND_BURST_BLOCKED';
+    throw error;
   }
   const TrustedFinalEncryptedMessageObjects = new WeakSet();
   const SDC_APPLICATION_MESSAGE_MODE = Object.freeze({
@@ -6702,8 +6767,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             React.createElement('path', { d:'M31 32c0 2.209-1.791 4-4 4H9c-2.209 0-4-1.791-4-4V20c0-2.209 1.791-4 4-4h18c2.209 0 4 1.791 4 4v12z' }),
             React.createElement('path', { d:'M4 4L32 32', stroke:'currentColor', strokeWidth:'3.5', strokeLinecap:'round', fill:'none' })
           );
-          const label = SdcUiI18n.pick('SDC is locked: messages are NOT encrypted', 'SDC verrouillé : les messages ne sont PAS chiffrés');
-          const render = (tooltipProps={}) => React.createElement('div', { ...tooltipProps, className:'SDC_EARLY_LOCK' }, React.createElement(ChatButton, { className:'sdcReactLockButton SDC_EARLY_LOCK', 'aria-label':label }, icon));
+          const label = SdcUiI18n.pick('SDC is locked: messages are NOT encrypted (click to unlock)', 'SDC verrouillé : les messages ne sont PAS chiffrés (clic pour déverrouiller)');
+          const onClick = (event) => { try { event?.preventDefault?.(); } catch (_) {} owner.reopenUnlock(); };
+          const render = (tooltipProps={}) => React.createElement('div', { ...tooltipProps, className:'SDC_EARLY_LOCK' }, React.createElement(ChatButton, { className:'sdcReactLockButton SDC_EARLY_LOCK', 'aria-label':label, onClick }, icon));
           return api.Components?.Tooltip
             ? React.createElement(api.Components.Tooltip, { text:label }, (props) => render(props))
             : render({ title:label });
@@ -6729,6 +6795,16 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         queueMicrotask(() => nudge(0));
         return true;
       } catch (_) { return retry(); }
+    },
+    reopenUnlock() {
+      if (typeof LockedSendGuard === 'undefined' || !LockedSendGuard.active || !LockedSendGuard.plaintextChosen) return false;
+      const last = SdcActiveProfile?.lastLoad;
+      if (!last || typeof last.callback !== 'function') return false;
+      if (document.querySelector('.SDC_UNBLOCK, .SDC_PROFILE_CHOICE, .SDC_PROFILE_DURESS')) return false;
+      LockedSendGuard.plaintextChosen = false;
+      console.info('[SDC][LOCKED][v70.26.2] unlock window reopened from the padlock');
+      Utils.LoadDb(last.callback, last.failCallback);
+      return true;
     },
     remove() {
       clearTimeout(this.retryTimer); this.retryTimer = null; this.installAttempts = 0;
@@ -7410,7 +7486,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       Load();
       UnlockMessages(true);
       ResolveInitPromise({ Load, Unload });
-    }, UnlockMessages);
+    }, (lifted) => {
+      try { LockedSendGuard.allowPlaintext('startup-unlock-cancelled'); } catch (_) {}
+      UnlockMessages(lifted);
+    });
     installImageZoom();
     installSdcAccountSwitchWatch(handleSdcDiscordAccountSwitch);
     return 1;
@@ -28407,6 +28486,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     console.log('[SDC][DEVICE-TRUST][v70.18.0] device validated', {
       accountId: String(accountId), deviceId: record.deviceId, certifierDeviceId: record.validatedBy, source,
     });
+    try { if (typeof scheduleHeldMessageKeyRetry === 'function') scheduleHeldMessageKeyRetry(); } catch (_) {}
     return !wasUsable;
   }
   function markDeviceAccountValidated(accountId, record, source) {
@@ -28418,6 +28498,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     console.log('[SDC][DEVICE-TRUST][v70.21.6] device validated by the account identity (backup import)', {
       accountId: String(accountId), deviceId: record.deviceId, source,
     });
+    try { if (typeof scheduleHeldMessageKeyRetry === 'function') scheduleHeldMessageKeyRetry(); } catch (_) {}
   }
   async function validateLocalDeviceAfterBackupImport() {
     if (DuressRuntime.active || !DataBase?.validateLocalDeviceAfterImport) return false;
@@ -28791,6 +28872,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     Utils.dbChanged = true;
     Utils.FastSaveDb();
     console.log('[SDC][DEVICE-TRUST][v70.20.0] pending device accepted by identity verification', { accountId: String(accountId), deviceId, method: String(method) });
+    try { if (typeof scheduleHeldMessageKeyRetry === 'function') scheduleHeldMessageKeyRetry(); } catch (_) {}
     if (channelId) admitNewlyTrustedPeerDevice(channelId, accountId, deviceId, 'user-accepted-device');
     refreshDeviceTrustIndicators();
     return true;
@@ -30016,21 +30098,29 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const target = current.find((row) => String(row.deviceId) === targetId);
     const record = target?.record || getDeviceRecord(peerId, targetId);
     const summary = pqPeerDeviceSummary(peerId, targetId);
-    if (!record || record.revokedAt || isDeviceRevoked(peerId, targetId) ||
-        summary.v692HybridOfflineCapable !== true || summary.usableNow !== true ||
-        (family === 'SDC4QF' && summary.v692MultiDeviceFanoutCapable !== true)) {
+    const active = !!record && !record.revokedAt && !isDeviceRevoked(peerId, targetId);
+    const regularEligible = active && summary.v692HybridOfflineCapable === true && summary.usableNow === true &&
+      (family !== 'SDC4QF' || summary.v692MultiDeviceFanoutCapable === true);
+    const lastResortEligible = active && typeof lastResortPrekeyUsable === 'function' &&
+      lastResortPrekeyUsable(peerId, targetId, record);
+    if (!regularEligible && !lastResortEligible) {
       const error = new Error(`Secure Input ${family} target lost authenticated eligibility at ${stage}`);
       error.code = 'SDC_PQ_SECURE_NATIVE_TARGET_INELIGIBLE';
       error.targetDeviceId = targetId;
       throw error;
     }
-    const classicalPrekeyId = String(record.asyncPrekey?.keyId || '');
-    const pqPrekeyId = String(record.pqPrekey?.keyId || '');
-    const boundClassicalPrekeyId = String(record.pqPrekey?.boundClassicalPrekeyId || '');
-    if (!classicalPrekeyId || !pqPrekeyId ||
-        classicalPrekeyId !== String(entry.recipientPrekeyId || '') ||
-        pqPrekeyId !== String(entry.recipientPqPrekeyId || '') ||
-        boundClassicalPrekeyId !== classicalPrekeyId) {
+    const pairMatches = (classical, pq) => {
+      const classicalPrekeyId = String(classical?.keyId || '');
+      const pqPrekeyId = String(pq?.keyId || '');
+      return !!classicalPrekeyId && !!pqPrekeyId &&
+        classicalPrekeyId === String(entry.recipientPrekeyId || '') &&
+        pqPrekeyId === String(entry.recipientPqPrekeyId || '') &&
+        String(pq?.boundClassicalPrekeyId || '') === classicalPrekeyId;
+    };
+    const regularPairMatches = regularEligible && pairMatches(record.asyncPrekey, record.pqPrekey);
+    const lastResortPairMatches = lastResortEligible &&
+      pairMatches(record.lastResortPrekey?.classical, record.lastResortPrekey?.pq);
+    if (!regularPairMatches && !lastResortPairMatches) {
       const error = new Error(`Secure Input ${family} prekey binding changed at ${stage}`);
       error.code = 'SDC_PQ_SECURE_NATIVE_PREKEY_BINDING_CHANGED';
       error.targetDeviceId = targetId;
@@ -31463,9 +31553,58 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     if (getDeviceRecord(ownId, deviceId)) return true;
     try { return String((await ensureLocalDeviceIdentity())?.deviceId || '') === deviceId; } catch (_) { return false; }
   }
+  const HeldPendingDeviceMessageKeys = new Map();
+  const SDC_HELD_MESSAGE_KEYS_LIMIT = 256;
+  let HeldMessageKeyRetryTimer = null;
+  function holdMessageKeyFromPendingDevice(message, raw, wireId, senderDeviceId) {
+    const id = String(wireId || '');
+    if (!id || !raw) return false;
+    HeldPendingDeviceMessageKeys.set(id, {
+      channelId: String(message?.channel_id || ''), messageId: String(message?.id || ''),
+      authorId: String(message?.author?.id || ''), senderDeviceId: String(senderDeviceId || ''),
+      raw: String(raw), heldAt: Date.now(),
+    });
+    while (HeldPendingDeviceMessageKeys.size > SDC_HELD_MESSAGE_KEYS_LIMIT)
+      HeldPendingDeviceMessageKeys.delete(HeldPendingDeviceMessageKeys.keys().next().value);
+    console.info('[SDC][M1][v70.26.1] message key from a pending device kept until it is validated', {
+      authorId: String(message?.author?.id || ''), senderDeviceId: String(senderDeviceId || ''),
+    });
+    return true;
+  }
+  function scheduleHeldMessageKeyRetry() {
+    if (HeldMessageKeyRetryTimer || HeldPendingDeviceMessageKeys.size === 0) return false;
+    HeldMessageKeyRetryTimer = setTimeout(() => {
+      HeldMessageKeyRetryTimer = null;
+      void retryHeldMessageKeys().catch((error) => console.warn('[SDC][M1][v70.26.1] held message key retry failed', error));
+    }, 0);
+    return true;
+  }
+  async function retryHeldMessageKeys() {
+    let retried = 0;
+    for (const [wireId, held] of Array.from(HeldPendingDeviceMessageKeys.entries())) {
+      const record = getDeviceRecord(held.authorId, held.senderDeviceId);
+      if (!record || record.revokedAt || isDeviceRevoked(held.authorId, held.senderDeviceId)) {
+        HeldPendingDeviceMessageKeys.delete(wireId);
+        continue;
+      }
+      if (record.deviceTrust === 'pending') continue;
+      HeldPendingDeviceMessageKeys.delete(wireId);
+      const copy = { id: held.messageId, channel_id: held.channelId, author: { id: held.authorId },
+        content: held.raw, embeds: [], attachments: [] };
+      try {
+        await decryptHybridAsyncPrekeyMessage(copy);
+        retried++;
+      } catch (error) {
+        console.warn('[SDC][M1][v70.26.1] held message key could not be opened', { senderDeviceId: held.senderDeviceId, error: String(error?.message || error) });
+      }
+    }
+    if (retried) console.log('[SDC][M1][v70.26.1] held message keys opened after device validation', { retried });
+    return retried;
+  }
   async function handleMessageKeyDeliveryMessage(message, decoded, wireId) {
     const ownId = sdcOwnAccountId();
     const authorId = String(message?.author?.id || '');
+    const rawWire = String(message?.content || '');
     try { message.embeds = []; message.attachments = []; } catch (_) {}
     const ownRelay = authorId === ownId && String(decoded?.top?.recipientAccountId || '') === ownId;
     if (authorId === ownId && !ownRelay) {
@@ -31481,7 +31620,14 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return hideSdcAuxiliaryTransportMessage(message, ownRelay ? 'message-key-relay-for-another-device' : 'message-key-for-another-device');
     let clear = null, items = [], relayItem = null;
     try {
-      clear = await openMessageKeyPacket(message, decoded, authorId, local);
+      try {
+        clear = await openMessageKeyPacket(message, decoded, authorId, local);
+      } catch (error) {
+        if (error?.code !== 'SDC_DEVICE_NOT_VALIDATED') throw error;
+        holdMessageKeyFromPendingDevice(message, rawWire, wireId, top.senderDeviceId);
+        return renderMessageKeyControl(message, 'CLÉ DU MESSAGE · en attente', 'warning',
+          'appareil pas encore validé : clé gardée, appliquée dès sa validation');
+      }
       if (ownRelay) {
         if (!messageKeyPayloadIsRelay(clear)) throw new Error('MESSAGE KEY from this account is not a relay');
         relayItem = decodeMessageKeyRelayPayload(clear);
@@ -57674,6 +57820,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }
     },
     async submitTransport(channelId, transport, forceNative = false, offlineFileRecipientDeviceIds = null, nativeSubmissionContext = null) {
+      noteSdcHumanSend(channelId);
       const initialSendContext = captureSelfHistorySendContext(channelId);
       const selfHistoryContext = await selfHistorySendContextForTransport(channelId, transport, initialSendContext);
       const nativeOnlySubmission = nativeSubmissionContext != null;
@@ -62255,6 +62402,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return;
     },
     async handleSecureFrameSendDecoyCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
+      noteSdcHumanSend(active?.channelId);
       try {
         if (active.textCryptoProtocol !== 5)
           throw new Error('Secure Input decoy ciphertext received outside SDCD1 mode');
@@ -62316,6 +62464,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return;
     },
     async handleSecureFrameSendDecoyFileCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
+      noteSdcHumanSend(active?.channelId);
       try {
         if (active.textCryptoProtocol !== 5)
           throw new Error('Secure Input decoy file ciphertext received outside SDCD1 mode');
@@ -62364,6 +62513,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return;
     },
     async handleSecureFrameSendFileCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
+      noteSdcHumanSend(active?.channelId);
       let fileKey = null;
       const fileSendContext = SelfHistorySandboxContexts.get(String(active.instanceId) + '|' + String(data.requestId || '')) || captureSelfHistorySendContext(active.channelId);
       const transactionContext = this.captureSecureFileSubmitContext(active);
@@ -62535,6 +62685,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return;
     },
     async handleSecureFrameSendCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
+      noteSdcHumanSend(active?.channelId);
       if (
         Number(
           data.plainLength ||
@@ -65922,7 +66073,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const nativeHooked = hooks.includes('upload') || hooks.includes('uploadFiles');
     if (hooks.length && nativeHooked) return null;
     if (typeof LockedSendGuard !== 'undefined' && LockedSendGuard.active)
-      return nativeHooked ? null : 'locked';
+      return (nativeHooked || LockedSendGuard.plaintextChosen) ? null : 'locked';
     if (hooks.length) return null;
     let encrypted = false;
     try { encrypted = !!getEncryptedUploadChannelConfig(channelId); } catch (_) { encrypted = true; }
@@ -67316,6 +67467,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           promptWatch = null;
           document.getElementById('SDC_AUTOLOCK_MASK')?.remove();
         } catch (_) {}
+        try { LockedSendGuard.allowPlaintext('auto-lock-unlock-cancelled'); } catch (_) {}
         UnlockMessages(lifted);
       });
       return true;
@@ -67406,6 +67558,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         if (!(channelId && message)) refuseUnrecognizedSendInEncryptedChannel('message');
         if (channelId && message) {
           selfHistoryChannel = channelId;
+          if (!TrustedSystemMessageObjects.has(message) && !TrustedFinalEncryptedMessageObjects.has(message))
+            noteSdcHumanSend(channelId);
           if (!TrustedSystemMessageObjects.has(message)) {
             const token = /^NOENC:SDCSECURE:([0-9a-f]{24}):/.exec(String(message.content || ''));
             selfHistoryContext = token ? SecureComposer.sendTokens.get(token[1])?.selfHistoryContext : null;
@@ -67413,6 +67567,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             SelfHistoryMessageContexts.set(message, selfHistoryContext);
           }
           if (TrustedFinalEncryptedMessageObjects.has(message)) {
+            assertSdcOutboundBurstAllowed(channelId, 'trusted-final');
             TrustedFinalEncryptedMessageObjects.delete(message);
             assertSdcDiscordTransportBudget(
               String(message.content || ''), SecureComposer.getDiscordMessageContentLimit()
@@ -67432,6 +67587,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             const siblingContext = SelfHistoryMessageContexts.get(message);
             if (siblingContext) assertSelfHistorySendContext(siblingContext);
             consumeSdcControlSendAllowance(channelId, SdcControlMessageIntents.get(message));
+            assertSdcOutboundBurstAllowed(channelId, 'control');
             SdcControlMessageIntents.delete(message);
             TrustedSystemMessageObjects.delete(message);
             if (message._sdc_system_message) delete message._sdc_system_message;
@@ -68754,8 +68910,22 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   const LockedSendGuard = {
     confirmedChannels: new Set(),
     pending: new Map(),
+    plaintextChosen: false,
+    allowPlaintext(reason) {
+      if (!this.active) return false;
+      this.plaintextChosen = true;
+      console.warn('[SDC][LOCKED][v70.26.2] unlock refused: Discord is used without SDC, messages leave in plaintext', { reason });
+      try {
+        BdApi?.UI?.showToast?.(SdcUiI18n.pick(
+          'SDC is not unlocked: your messages and files are sent IN PLAINTEXT. Click the red padlock to unlock SDC.',
+          'SDC n\'est pas déverrouillé : tes messages et fichiers partent EN CLAIR. Clique sur le cadenas rouge pour déverrouiller SDC.'),
+        { type: 'warning', timeout: 8000 });
+      } catch (_) {}
+      return true;
+    },
     async confirm(channelId, kind) {
       const key = String(channelId || '');
+      if (this.plaintextChosen) return true;
       if (key && this.confirmedChannels.has(key)) return true;
       if (this.pending.has(key)) return this.pending.get(key);
       const message = kind === 'file'
@@ -68774,6 +68944,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     active: false,
     install(reason) {
       this.active = true;
+      this.plaintextChosen = false;
       this.confirmedChannels.clear();
       const guard = this;
       const channelOf = (args) => {
