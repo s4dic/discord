@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.6
+// @version      1.7.7.7
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.2';
+    window.SdcRuntimeBuild = () => 'v70.26.3';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.2] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.3] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.60';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.61';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -10271,6 +10271,44 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       };
       console.log('[SDC][IDENTITY][v70.17.3] SdcIdentityDebug', result);
       return result;
+    };
+    Discord.window.SdcStorageSizeDebug = async () => {
+      const size = (value) => { try { return JSON.stringify(value ?? null).length; } catch (_) { return -1; } };
+      const mb = (chars) => Math.round(chars / 10485.76) / 100;
+      const db = DataBase || {};
+      const topLevel = Object.keys(db).map((key) => ({ key, mb: mb(size(db[key])),
+        entries: db[key] && typeof db[key] === 'object' ? Object.keys(db[key]).length : null }))
+        .sort((a, b) => b.mb - a.mb).slice(0, 25);
+      let recovery = null;
+      try {
+        if (db.portablePrivateRecovery && Cache?.dbKey) {
+          const bundle = await readPrivateRecoveryBundle();
+          const snapshots = bundle.snapshots || [];
+          const stateCounts = snapshots.map((entry) => (entry.states || []).length);
+          recovery = {
+            sealedMb: mb(size(db.portablePrivateRecovery)),
+            snapshots: snapshots.length,
+            snapshotsMb: mb(size(snapshots)),
+            largestSnapshotMb: mb(Math.max(0, ...snapshots.map(size))),
+            snapshotDevices: new Set(snapshots.map((entry) => entry.device?.deviceId)).size,
+            ratchetStatesTotal: stateCounts.reduce((a, b) => a + b, 0),
+            ratchetStatesMax: Math.max(0, ...stateCounts),
+            devicePrekeysMb: mb(size(snapshots.map((entry) => [entry.device?.asyncPrekeys, entry.device?.pqPrekeys]))),
+            historyRecords: Object.keys(bundle.historyRecords || {}).length,
+            historyRecordsMb: mb(size(bundle.historyRecords)),
+            seenWires: Object.keys(bundle.seenWires || {}).length,
+            oldestSnapshot: snapshots.length ? new Date(Math.min(...snapshots.map((entry) => Number(entry.createdAt) || Date.now()))).toISOString().slice(0, 10) : null,
+          };
+        }
+      } catch (error) { recovery = { error: String(error?.message || error) }; }
+      const report = {
+        build: typeof window.SdcRuntimeBuild === 'function' ? window.SdcRuntimeBuild() : null,
+        databaseMb: mb(size(db)),
+        topLevel,
+        recovery,
+      };
+      console.log('[SDC][STORAGE][v70.26.3] SdcStorageSizeDebug', report);
+      return report;
     };
     Discord.window.SdcDeviceTrustDebug = async () => {
       const ownId = String(Discord.getCurrentUser?.()?.id || '');
@@ -31069,6 +31107,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   const SDC_MESSAGE_KEY_RELAY_MAGIC = Uint8Array.from([0x53, 0x4d, 0x52, 0x01]);
   const SDC_MESSAGE_KEY_RELAY_MAX_DEVICES = 4;
   const SDC_MESSAGE_KEY_RELAY_MIN_VERSION = '1.7.8.50';
+  const SDC_MESSAGE_KEY_RELAY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+  const SDC_MESSAGE_KEY_RELAY_MAX_PER_FLUSH = 4;
   function sdcOwnAccountId() {
     return String(Discord.getCurrentUser()?.id || '');
   }
@@ -31147,13 +31187,19 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const targets = sdcOwnRelayDeviceIds(local.deviceId);
     if (!targets.length) return 0;
     let sent = 0;
-    for (const [messageKeyId, row] of Object.entries(store.outgoing)) {
+    const now = Date.now();
+    const rows = Object.entries(store.outgoing)
+      .filter(([, row]) => row && now - Number(row.createdAt || 0) <= SDC_MESSAGE_KEY_RELAY_MAX_AGE_MS)
+      .sort(([, a], [, b]) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+    for (const [messageKeyId, row] of rows) {
+      if (sent >= SDC_MESSAGE_KEY_RELAY_MAX_PER_FLUSH) break;
       if (!row || row.relayedFrom || !Array.isArray(row.deviceIds)) continue;
       if (!Array.isArray(row.relayed)) row.relayed = [];
       const open = row.deviceIds.filter((deviceId) => !(row.delivered || []).includes(deviceId));
       if (!open.length) continue;
       for (const ownDeviceId of targets) {
         if (row.relayed.includes(ownDeviceId)) continue;
+        if (sent >= SDC_MESSAGE_KEY_RELAY_MAX_PER_FLUSH) break;
         let ok = true;
         for (let i = 0; i < open.length; i += SDC_MESSAGE_KEY_RELAY_MAX_DEVICES) {
           const payload = encodeMessageKeyRelayPayload({
