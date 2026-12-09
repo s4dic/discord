@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.7
+// @version      1.7.7.8
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -9,17 +9,18 @@
 // @updateURL    https://raw.githubusercontent.com/s4dic/discord/refs/heads/main/BetterDiscord%20Plugins/SimpleDiscordCrypt/SimpleDiscordCryptLoader.plugin.js
 // ==/UserScript==
 
+
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.3';
+    window.SdcRuntimeBuild = () => 'v70.26.4';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.3] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.4] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.61';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.62';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -30768,7 +30769,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const registry = getDeviceAccountRegistry(String(peerId || ''), false);
     return Object.entries(registry?.devices || {})
       .filter(([deviceId, record]) => record && !record.revokedAt && record.deviceTrust === 'pending' &&
-        isValidRatchetDeviceId(deviceId) && !isDeviceRevoked(peerId, deviceId))
+        isValidRatchetDeviceId(deviceId) && !isDeviceRevoked(peerId, deviceId) &&
+        !(typeof peerDeviceIsObsoletePending === 'function' && peerDeviceIsObsoletePending(record)))
       .map(([deviceId]) => String(deviceId)).sort().slice(0, SDC_DEFERRED_COPY_MAX_DEVICES);
   }
   function sdcDeferredCopyTargets(channelId) {
@@ -30909,6 +30911,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       store.outgoing[spec.header.messageKeyId] = {
         k: Utils.BytesToBase64url(spec.key), channelId: spec.header.channelId, peerId: spec.header.recipientAccountId,
         deviceIds: spec.header.deviceIds.slice(), delivered: [], createdAt: Date.now(), wireId, role: spec.header.role,
+        createdBy: String(spec.header.senderDeviceId || ''),
         originalWireDigest: originalWireDigest || String(replaced?.originalWireDigest || ''),
         originalMessageId: String(replaced?.originalMessageId || ''), copyMessageId: String(replaced?.copyMessageId || ''),
       };
@@ -31194,6 +31197,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     for (const [messageKeyId, row] of rows) {
       if (sent >= SDC_MESSAGE_KEY_RELAY_MAX_PER_FLUSH) break;
       if (!row || row.relayedFrom || !Array.isArray(row.deviceIds)) continue;
+      if (!row.createdBy || String(row.createdBy) !== String(local.deviceId)) continue;
       if (!Array.isArray(row.relayed)) row.relayed = [];
       const open = row.deviceIds.filter((deviceId) => !(row.delivered || []).includes(deviceId));
       if (!open.length) continue;
@@ -36194,7 +36198,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   }
   const SDC_PORTABLE_HISTORY_VERSION = 1;
   const SDC_BACKUP_MAGIC = Uint8Array.of(83, 68, 67, 66, 75, 80, 3, 0);
-  const SDC_BACKUP_SLOT_TIERS = Object.freeze([8 * 1024 * 1024, 64 * 1024 * 1024]);
+  const SDC_BACKUP_SLOT_TIERS = Object.freeze([8 * 1024 * 1024, 16 * 1024 * 1024, 32 * 1024 * 1024, 64 * 1024 * 1024]);
   const SDC_BACKUP_HEADER_BYTES = 44;
   const SDC_BACKUP_MAX_SLOT_BYTES = 64 * 1024 * 1024;
   const SDC_BACKUP_KDF = Object.freeze({ memoryKiB: 65536, passes: 3, parallelism: 4, hashBytes: 32, version: 19 });
