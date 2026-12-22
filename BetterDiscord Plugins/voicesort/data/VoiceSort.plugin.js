@@ -2,9 +2,8 @@
  * @name VoiceSort
  * @author Sleek
  * @description Dans chaque dossier, affiche en haut le serveur où tu peux parler au plus de monde en vocal (non mutés, salons accessibles), sans bouger les autres. Option : faire pareil en dehors des dossiers. Affichage uniquement : ton rangement réel n'est jamais modifié.
- * @version 1.1.1
+ * @version 1.1.2
  */
-
 /*
  * Principe : on ne touche à AUCUNE donnée Discord (pas de store patché, rien
  * de sauvegardé côté Discord). On injecte seulement une feuille CSS (propriété
@@ -23,6 +22,7 @@ const CONNECT = 1n << 20n;
 const MOVE_MEMBERS = 1n << 24n;
 
 const DEFAULTS = {
+    sortAll: true,           // trier tous les serveurs avec du monde (sinon : seulement le premier)
     outsideFolders: false,   // aussi remonter un serveur hors dossiers
     ignoreAfk: true,         // ne pas compter les gens dans le salon AFK
     ignoreMuted: true,       // ne pas compter les gens mutés ou sourds
@@ -60,13 +60,21 @@ module.exports = class VoiceSort {
         this.VoiceStateStore.addChangeListener(this.onChange);
         this.SortedGuildStore.addChangeListener(this.onChange);
         // La barre des serveurs peut être redessinée : on revérifie les repères DOM régulièrement.
-        this.interval = setInterval(() => this.markRoot(), 2000);
+        // Les gros serveurs chargent permissions/salons après coup : on réécoute ces stores
+        // et on recalcule régulièrement (peu coûteux), sinon un comptage à 0 resterait figé.
+        this.extraStores = [this.PermissionStore, this.ChannelStore, this.GuildStore].filter(Boolean);
+        this.extraStores.forEach(st => st.addChangeListener(this.onChange));
+        this.interval = setInterval(() => this.update(), 3000);
+        window.VoiceSortDebug = () => this.debug();
         this.update();
     }
 
     stop() {
         this.VoiceStateStore?.removeChangeListener(this.onChange);
         this.SortedGuildStore?.removeChangeListener(this.onChange);
+        this.extraStores?.forEach(st => st.removeChangeListener(this.onChange));
+        this.extraStores = null;
+        delete window.VoiceSortDebug;
         clearTimeout(this.timer);
         clearInterval(this.interval);
         this.timer = this.interval = null;
@@ -81,12 +89,27 @@ module.exports = class VoiceSort {
         this.timer = setTimeout(() => {
             this.timer = null;
             this.update();
-        }, 250);
+        }, 400);
+    }
+
+    // États vocaux d'un serveur ; repli sur getAllVoiceStates() si getVoiceStates est vide/absent.
+    voiceStatesOf(guildId) {
+        let map = null;
+        try { map = this.VoiceStateStore.getVoiceStates?.(guildId); } catch {}
+        if (!map || !Object.keys(map).length) {
+            try { map = this.VoiceStateStore.getAllVoiceStates?.()?.[guildId]; } catch {}
+        }
+        return Object.values(map || {});
     }
 
     // Nombre de personnes en vocal avec qui tu pourrais parler.
     countInVoice(guildId) {
-        const states = Object.values(this.VoiceStateStore.getVoiceStates?.(guildId) || {});
+        return this.voiceStats(guildId).n;
+    }
+
+    // n = gens avec qui tu peux parler ; total = tous les connectés (mutés ou non, hors AFK), sert de départage.
+    voiceStats(guildId) {
+        const states = this.voiceStatesOf(guildId);
         const afk = this.settings.ignoreAfk ? this.GuildStore?.getGuild(guildId)?.afkChannelId : null;
         const me = this.UserStore?.getCurrentUser()?.id;
 
@@ -97,15 +120,17 @@ module.exports = class VoiceSort {
         }
 
         const reachable = new Map();
-        let n = 0;
+        let n = 0, total = 0, speak = 0;
         for (const s of states) {
             const cid = s?.channelId;
             if (!cid || cid === afk || s.userId === me) continue;
-            if (this.settings.ignoreMuted && this.isMuted(s)) continue;
+            total++;
+            const muted = this.isMuted(s);
+            if (this.settings.ignoreMuted && muted) continue;
             if (!reachable.has(cid)) reachable.set(cid, this.canReach(cid, occupancy.get(cid), states, me));
-            if (reachable.get(cid)) n++;
+            if (reachable.get(cid)) { n++; if (!muted) speak++; }
         }
-        return n;
+        return { n, total, speak };
     }
 
     // Muté (par lui-même ou par le serveur), sourd, ou spectateur muet d'une scène.
@@ -116,7 +141,8 @@ module.exports = class VoiceSort {
     // Un salon compte si tu peux le voir et, si l'option est active, le rejoindre.
     canReach(channelId, occupants, states, me) {
         const channel = this.ChannelStore?.getChannel(channelId);
-        if (!channel) return false;
+        // Salon pas encore chargé (gros serveur) : on le compte plutôt que d'écarter tout le serveur.
+        if (!channel) return true;
         const can = perm => {
             try {
                 return this.PermissionStore ? this.PermissionStore.can(perm, channel) : true;
@@ -136,14 +162,21 @@ module.exports = class VoiceSort {
         return true;
     }
 
-    // Le serveur avec le plus de monde (au moins 1). À égalité, le premier dans ton ordre.
-    topGuild(guildIds) {
-        let best = null, bestN = 0;
-        for (const id of guildIds) {
-            const n = this.countInVoice(id);
-            if (n > bestN) { best = id; bestN = n; }
-        }
-        return best;
+    // Serveurs avec au moins 1 personne, du plus peuplé au moins peuplé (égalité : ton ordre).
+    // Mode « seulement le premier » : liste réduite au plus peuplé.
+    rankedGuilds(guildIds) {
+        const ranked = guildIds
+            .map((id, i) => ({ id, i, ...this.voiceStats(id) }))
+            .filter(g => g.n > 0)
+            // Plus de démutés joignables d'abord, puis plus de gens comptés ; à égalité, plus de monde connecté ; puis ton ordre.
+            .sort((a, b) => b.speak - a.speak || b.n - a.n || b.total - a.total || a.i - b.i)
+            .map(g => g.id);
+        return this.settings.sortAll ? ranked : ranked.slice(0, 1);
+    }
+
+    // Règles CSS : le 1er du classement reçoit l'ordre le plus bas, le dernier -1.
+    orderRules(prefix, ranked) {
+        return ranked.map((id, i) => `${prefix} > :has(${guildSel(id)}) { order: ${i - ranked.length}; }`);
     }
 
     update() {
@@ -153,8 +186,7 @@ module.exports = class VoiceSort {
         // Dans chaque dossier : seul le premier remonte, les autres gardent leur place.
         for (const f of entries) {
             if (f.folderId == null || !(f.guildIds?.length > 1)) continue;
-            const top = this.topGuild(f.guildIds);
-            if (top) rules.push(`${FOLDER_CONTAINER} > :has(${guildSel(top)}) { order: -1; }`);
+            rules.push(...this.orderRules(FOLDER_CONTAINER, this.rankedGuilds(f.guildIds)));
         }
         if (rules.length) rules.unshift(`${FOLDER_CONTAINER} { display: flex !important; flex-direction: column !important; }`);
 
@@ -162,16 +194,16 @@ module.exports = class VoiceSort {
         this.rootTop = null;
         if (this.settings.outsideFolders) {
             const rootGuilds = entries.filter(f => f.folderId == null).flatMap(f => f.guildIds || []);
-            const top = this.topGuild(rootGuilds);
-            if (top) {
-                this.rootTop = top;
+            const ranked = this.rankedGuilds(rootGuilds);
+            if (ranked.length) {
+                this.rootTop = ranked[0];
                 const r = `[${ROOT_ATTR}]`;
                 rules.push(
                     `${r} { display: flex !important; flex-direction: column !important; }`,
                     // Ce qui est avant la liste (accueil, MP, séparateur) reste avant.
-                    `${r} > * { order: -2; }`,
+                    `${r} > * { order: -1000; }`,
                     `${r} > [${ANCHOR_ATTR}], ${r} > [${ANCHOR_ATTR}] ~ * { order: 0; }`,
-                    `${r} > :has(${guildSel(top)}) { order: -1; }`
+                    ...this.orderRules(r, ranked)
                 );
             }
         }
@@ -215,9 +247,38 @@ module.exports = class VoiceSort {
         document.querySelectorAll(`[${ANCHOR_ATTR}]`).forEach(n => n.removeAttribute(ANCHOR_ATTR));
     }
 
+    // Console Discord (Ctrl+Maj+I) : VoiceSortDebug() affiche le comptage par serveur et par dossier.
+    debug() {
+        const entries = this.SortedGuildStore.getGuildFolders?.() || [];
+        const rows = [];
+        for (const f of entries) {
+            for (const id of f.guildIds || []) {
+                const states = this.voiceStatesOf(id);
+                rows.push({
+                    dossier: f.folderId ?? "(racine)",
+                    serveur: this.GuildStore?.getGuild(id)?.name || id,
+                    membres: this.GuildStore?.getGuild(id)?.memberCount,
+                    etatsVocaux: states.length,
+                    compte: this.countInVoice(id),
+                    dansDOM: !!document.querySelector(guildSel(id))
+                });
+            }
+        }
+        console.table(rows);
+        console.log("[VoiceSort] CSS :", this.lastCss);
+        return rows;
+    }
+
     getSettingsPanel() {
         return UI.buildSettingsPanel({
             settings: [
+                {
+                    type: "switch",
+                    id: "sortAll",
+                    name: "Trier tous les serveurs avec du monde",
+                    note: "Classe tous les serveurs ayant du monde en vocal, du plus peuplé au moins peuplé. Désactivé : seul le plus peuplé remonte.",
+                    value: this.settings.sortAll
+                },
                 {
                     type: "switch",
                     id: "outsideFolders",
