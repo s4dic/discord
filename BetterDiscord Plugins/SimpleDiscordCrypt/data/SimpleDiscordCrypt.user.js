@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.8
+// @version      1.7.7.9
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -9,18 +9,17 @@
 // @updateURL    https://raw.githubusercontent.com/s4dic/discord/refs/heads/main/BetterDiscord%20Plugins/SimpleDiscordCrypt/SimpleDiscordCryptLoader.plugin.js
 // ==/UserScript==
 
-
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.4';
+    window.SdcRuntimeBuild = () => 'v70.26.9';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.4] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.9] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.62';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.67';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -423,9 +422,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     font-size: 12px;
     line-height: 16px;
 }
+/* v70.26.7: fields were black on black. */
 .sdc input {
-    background: rgba(0,0,0,.1);
-    border: solid 1px rgba(0,0,0,.3);
+    background: #1e1f22;
+    border: solid 1px #6d6f78;
     border-radius: 3px;
     height: 38px;
     padding: 0 10px;
@@ -1081,7 +1081,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       ['Unknown', 'Inconnu'],
       ['Ready', 'Prêt'],
       ['Not ready', 'Non prêt'],
-      ['New Database', 'Nouvelle base'],
+      ['Import or create a database', 'Importer ou créer une base'],
       ['Close', 'Fermer'],
       ['Never', 'Jamais'],
       ['Today at', 'Aujourd’hui à'],
@@ -1213,7 +1213,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       ['envoyé', 'sent'], ['reçu', 'received'], ['historique · non rejoué', 'historical · not replayed'],
       ['contrôle', 'control'], ['contrôle rejeté', 'control rejected'],
       ['SUCCÈS', 'SUCCESS'], ['ÉCHEC', 'FAILURE'],
-      ['INIT rejeté', 'INIT rejected'], ['RESP secondaire ignorée', 'secondary RESP ignored'],
+      ['INIT rejeté', 'INIT rejected'], ['réponse non envoyée', 'answer not sent'], ['confirmation non envoyée', 'confirmation not sent'], ['nouvel essai dans quelques secondes', 'trying again in a few seconds'],
+      ['limite anti-spam de SDC atteinte', 'SDC anti-spam limit reached'], ['réponse automatique suspendue en invisible', 'automatic answer paused while invisible'], ['message trop ancien ou horloge décalée', 'message too old or clock out of sync'],
+      ['nouvelle identité refusée par toi', 'new identity refused by you'], ['les deux comptes ont la même identité SDC', 'both accounts have the same SDC identity'], ['un échange est déjà en cours avec ce contact', 'an exchange with this contact is already in progress'],
+      ['échange déjà terminé ou abandonné', 'exchange already finished or abandoned'], ['signature invalide', 'invalid signature'], ['données non conformes', 'invalid data'], ['relance un échange de clés', 'start a new key exchange'], ['RESP secondaire ignorée', 'secondary RESP ignored'],
       ['RESP tardive ignorée', 'late RESP ignored'], ['RESP rejetée', 'RESP rejected'],
       ['CONFIRM vérifié', 'CONFIRM verified'], ['CONFIRM rejeté', 'CONFIRM rejected'],
       ['ACK tardif ignoré', 'late ACK ignored'], ['ACK vérifié', 'ACK verified'], ['ACK rejeté', 'ACK rejected'],
@@ -1379,6 +1382,58 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return wrapper.getElementsByClassName(className)[0];
     }
   }
+  const SDC_PASSWORD_FIELD_SELECTOR = [
+    '.SDC_PASSWORD', '.SDC_PROFILE_DURESS_PASSWORD',
+    '.SDC_BACKUP_PASSWORD', '.SDC_BACKUP_CONFIRM', '.SDC_BACKUP_ALTERNATE',
+    '.SDC_PD_REAL', '.SDC_PD_DURESS', '.SDC_PD_CONFIRM', '.SDC_PD_MIGRATE_PASSWORD',
+  ].join(',');
+  const SdcPasswordLengthGuard = {
+    installed: false,
+    tooLong(text) {
+      if (text.length <= SDC_DB_PASSWORD_MAX_CHARS) return false;
+      return text.length > SDC_DB_PASSWORD_MAX_CHARS * 2 || dbPasswordCharacterLength(text) > SDC_DB_PASSWORD_MAX_CHARS;
+    },
+    report(input) {
+      const text = SdcUiI18n.pick(
+        `This text is too long to be a password (${SDC_DB_PASSWORD_MAX_CHARS} characters maximum). Nothing was pasted: check what you copied.`,
+        `Ce texte est trop long pour être un mot de passe (${SDC_DB_PASSWORD_MAX_CHARS} caractères maximum). Rien n’a été collé : vérifie ce que tu as copié.`);
+      this.clear(input);
+      const line = document.createElement('div');
+      line.className = 'SDC_PASSWORD_TOO_LONG';
+      line.setAttribute('role', 'alert');
+      line.style.cssText = 'display:block;contain:inline-size;color:#f23f43;font-size:14px;line-height:1.4;padding-bottom:14px';
+      line.textContent = text;
+      input.after(line);
+      console.warn('[SDC][PASSWORD][v70.26.5] text too long for a password field refused', { maxChars: SDC_DB_PASSWORD_MAX_CHARS });
+    },
+    clear(input) {
+      const next = input.nextElementSibling;
+      if (next?.classList?.contains('SDC_PASSWORD_TOO_LONG')) next.remove();
+    },
+    onEvent(event) {
+      const input = event.target;
+      if (input?.tagName !== 'INPUT' || !input.matches(SDC_PASSWORD_FIELD_SELECTOR)) return;
+      if (event.type === 'input') {
+        if (!this.tooLong(input.value)) { this.clear(input); return; }
+        input.value = '';
+        this.report(input);
+        return;
+      }
+      const data = event.type === 'paste' ? event.clipboardData : event.dataTransfer;
+      const text = String(data?.getData?.('text/plain') || '');
+      if (!this.tooLong(text)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.report(input);
+    },
+    install() {
+      if (this.installed) return false;
+      this.installed = true;
+      for (const type of ['paste', 'drop', 'input'])
+        document.addEventListener(type, (event) => this.onEvent(event), true);
+      return true;
+    },
+  };
   const UnlockWindow = {
     html: `<div class="sdc">
 <div class="sdc-cover"></div>
@@ -1841,7 +1896,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         <a class="SDC_AUTOLOCK">Auto-lock: Disabled</a>
         <a class="SDC_PLAUSIBLE_DENIABILITY">Plausible Deniability</a>
         <div class="SDC_NEWDB_VERSION_ROW" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-            <a class="SDC_NEWDB" style="color:#ff4031;flex:1;min-width:0">New Database</a>
+            <a class="SDC_NEWDB" style="color:#ff4031;flex:1;min-width:0">Import or create a database</a>
             <span class="SDC_PUBLIC_VERSION" style="font-size:11px;opacity:.72;white-space:nowrap;user-select:text">v?</span>
         </div>
     </div>
@@ -2648,7 +2703,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           <div class="SDC_EXPERT_INFO">
             <div class="SDC_INFO_NOTE"><p><strong>Version :</strong> ${version} · <strong>Version minimale entre correspondants :</strong> ${minimum}</p><p>Ce manuel décrit l’utilisation normale de SDC. Les piles Classical, post-quantiques et GROUP sont gelées ; les options ci-dessous pilotent ces mécanismes sans en modifier les primitives.</p></div>
             <h5>1 · Première utilisation</h5>
-            <p><strong>Créer la base :</strong> choisissez « Nouvelle base », puis un mot de passe d’au moins 15 caractères (25+ recommandé). Une nouvelle base est une vraie frontière cryptographique : elle recrée l’identité SDC et les clés locales et ne réutilise pas les anciennes clés personnelles, conversation, GROUP, ratchets, prekeys ou historiques.</p>
+            <p><strong>Créer la base :</strong> choisissez « Importer ou créer une base », puis un mot de passe d’au moins 15 caractères (25+ recommandé). Une nouvelle base est une vraie frontière cryptographique : elle recrée l’identité SDC et les clés locales et ne réutilise pas les anciennes clés personnelles, conversation, GROUP, ratchets, prekeys ou historiques.</p>
             <p><strong>Mot de passe :</strong> il protège la base locale avec Argon2id. Utilisez une phrase secrète unique. Perdre ce mot de passe peut rendre la base inutilisable.</p>
             <p><strong>Cadenas SDC :</strong> cadenas activé = chiffrement applicatif activé pour le salon configuré ; cadenas désactivé = envoi en clair volontaire. La réception de messages chiffrés reste possible lorsque le cadenas d’envoi est désactivé.</p>
             <h5>2 · Conversation privée : configuration recommandée</h5>
@@ -2678,7 +2733,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             <p><strong>Gestionnaire de clés :</strong> affiche les clés connues, leur type, leur descripteur et permet leur suppression. <strong>Gestionnaire de salons :</strong> associe la clé voulue au salon. Supprimer une clé ou une association peut rendre de futurs messages illisibles ; exportez la base avant une opération importante.</p>
             <h5>10 · Export, import et nouvelle base</h5>
             <p><strong>Exporter la base</strong> produit un <code>.dat</code> chiffré contenant les clés privées de récupération, les checkpoints ratchet et l’historique conservé. Le profil Duress configuré dispose d’un accès indépendant avec son propre mot de passe. Chaque import crée un nouvel appareil pour les envois et conserve les anciennes sessions uniquement pour la lecture. La première demande d’envoi protégé reconstruit la couverture authentifiée nécessaire ; ouvrir ou lire un DM ne déclenche aucun échange. Les clés déjà effacées ou créées après une sauvegarde ne peuvent pas être recréées par cette copie.</p>
-            <p><strong>Nouvelle base</strong> efface la continuité cryptographique de l’ancienne base sur cette installation : les correspondants devront refaire KEX/vérification et les GROUP devront être recréés/redistribués.</p>
+            <p><strong>Créer une nouvelle base</strong> efface la continuité cryptographique de l’ancienne base sur cette installation : les correspondants devront refaire KEX/vérification et les GROUP devront être recréés/redistribués.</p>
             <h5>11 · Auto-lock</h5>
             <p>Le verrouillage automatique masque le plaintext, sauvegarde le coffre, quitte la conversation active et détruit les références de secrets runtime avant de redemander le mot de passe. Il est recommandé sur un poste partagé ou laissé sans surveillance.</p>
             <h5>12 · Plausible Deniability / mot de passe de contrainte</h5>
@@ -2692,7 +2747,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           <div class="SDC_EXPERT_INFO">
             <div class="SDC_INFO_NOTE"><p><strong>Version:</strong> ${version} · <strong>Minimum peer version:</strong> ${minimum}</p><p>This manual describes normal SDC use. The Classical, post-quantum and GROUP stacks are frozen; the controls below operate those mechanisms without changing their primitives.</p></div>
             <h5>1 · First use</h5>
-            <p><strong>Create the database:</strong> choose “New Database”, then a password of at least 15 characters (25+ recommended). A new database is a real cryptographic boundary: it creates a fresh SDC identity and local keys and does not reuse old personal, conversation, GROUP, ratchet, prekey or history material.</p>
+            <p><strong>Create the database:</strong> choose “Import or create a database”, then a password of at least 15 characters (25+ recommended). A new database is a real cryptographic boundary: it creates a fresh SDC identity and local keys and does not reuse old personal, conversation, GROUP, ratchet, prekey or history material.</p>
             <p><strong>Password:</strong> it protects the local database with Argon2id. Use a unique passphrase. Losing it can make the database unusable.</p>
             <p><strong>SDC lock:</strong> lock enabled = application encryption enabled for the configured channel; lock disabled = deliberate plaintext sending. Receiving encrypted messages can still work while outbound encryption is disabled.</p>
             <h5>2 · Direct messages: recommended setup</h5>
@@ -2720,9 +2775,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             <div class="SDC_INFO_WARN"><p>SDC now requires <strong>${minimum} or newer</strong> for devices participating in new secure exchanges. The client version is carried in DEVICE_ANNOUNCE and covered by the SDC account-identity signature.</p><p>A missing version is treated as legacy and therefore incompatible. Update the blocked installation, then force a new device announcement or generate genuine SDC activity so the signed version is refreshed. This check never deletes history.</p></div>
             <h5>9 · Key Manager and Channel Manager</h5>
             <p><strong>Key Manager:</strong> shows known keys, types and descriptors and allows deletion. <strong>Channel Manager:</strong> binds the intended key to a channel. Deleting a key or binding can make future content unreadable; export the database before major changes.</p>
-            <h5>10 · Export, import and New Database</h5>
+            <h5>10 · Export, import and new database</h5>
             <p><strong>Export Database</strong> creates an encrypted <code>.dat</code> containing private recovery keys, ratchet checkpoints and retained history. The configured Duress profile has independent access with its own password. Every import creates a fresh sending device and keeps old sessions for reading only. The first requested protected send reconstructs the required authenticated coverage; opening or reading a DM causes no exchange. Keys already erased or created after a backup cannot be recreated from that copy.</p>
-            <p><strong>New Database</strong> intentionally breaks cryptographic continuity on that installation: peers must perform KEX/verification again and GROUP keys must be recreated/redistributed.</p>
+            <p><strong>Creating a new database</strong> intentionally breaks cryptographic continuity on that installation: peers must perform KEX/verification again and GROUP keys must be recreated/redistributed.</p>
             <h5>11 · Auto-lock</h5>
             <p>Auto-lock masks plaintext, saves the vault, leaves the active conversation and tears down runtime secret references before requiring the database password again. It is recommended on shared or unattended machines.</p>
             <h5>12 · Plausible Deniability / duress password</h5>
@@ -5715,6 +5770,44 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     firstWaveTimer: null,
     lockNoticeAt: 0,
   };
+  const SDC_LAST_USED_SAVE_INTERVAL_MS = 10 * 60 * 1000;
+  const SdcSaveFailureNotice = {
+    failures: 0,
+    node: null,
+    failed(error) {
+      if (SdcMainDatabasePersistenceFrozen) return;
+      this.failures += 1;
+      console.error('[SDC][VAULT][v70.26.7] the database could not be saved', { failures: this.failures, error: String(error?.message || error) });
+      if (this.failures >= 2) this.show();
+    },
+    succeeded() {
+      if (this.failures) console.info('[SDC][VAULT][v70.26.7] the database is saved again');
+      this.failures = 0;
+      try { this.node?.remove(); } catch (_) {}
+      this.node = null;
+    },
+    show() {
+      if (this.node?.isConnected) return;
+      try {
+        const node = document.createElement('div');
+        node.className = 'SDC_SAVE_FAILURE';
+        node.setAttribute('role', 'alert');
+        node.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483000;max-width:560px;box-sizing:border-box;padding:14px 16px;border-radius:8px;background:#7f1d1d;color:#fff;font:500 14px/1.45 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.5)';
+        const text = document.createElement('div');
+        text.textContent = SdcUiI18n.pick(
+          'SDC cannot save its database. Do not close Discord: keys received now would be lost. Free some disk space, then try again.',
+          'SDC n’arrive pas à enregistrer sa base. Ne ferme pas Discord : les clés reçues maintenant seraient perdues. Libère de la place sur le disque, puis réessaie.');
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = SdcUiI18n.pick('Try again', 'Réessayer');
+        retry.style.cssText = 'margin-top:10px;padding:6px 14px;border:0;border-radius:4px;background:#fff;color:#7f1d1d;font:600 14px system-ui,sans-serif;cursor:pointer';
+        retry.addEventListener('click', () => { Promise.resolve(Utils.SaveDb()).catch(() => {}); });
+        node.append(text, retry);
+        document.body.appendChild(node);
+        this.node = node;
+      } catch (_) {}
+    },
+  };
   class DatabaseManager {
     constructor() {
       this.dbChanged = false;
@@ -5739,8 +5832,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       let keyObj = DataBase.keys[hashBase64];
       if (keyObj == null) return null;
       if (out != null) out[0] = keyObj;
-      keyObj.l = Date.now();
-      this.dbChanged = true;
+      this.noteUse(keyObj);
       let cachedKey = Cache.keys[hashBase64];
       if (cachedKey != null) return cachedKey;
       let keyBase64 = keyObj.k;
@@ -5878,8 +5970,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     async getKeyBytesByHash(hashBase64) {
       let keyObj = DataBase.keys[hashBase64];
       if (keyObj == null) return null;
-      keyObj.l = Date.now();
-      this.dbChanged = true;
+      this.noteUse(keyObj);
       let keyBase64 = keyObj.k;
       let keyBytes = cryptoService.base64ToBytes(keyBase64);
       if (DataBase.isEncrypted)
@@ -5972,16 +6063,14 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     getChannelConfig(channelId) {
       let channelConfig = DataBase.channels[channelId];
       if (channelConfig != null) {
-        channelConfig.l = Date.now();
-        this.dbChanged = true;
+        this.noteUse(channelConfig);
       }
       return channelConfig;
     }
     getOrCreateChannelConfig(channelId) {
       let channelConfig = DataBase.channels[channelId];
       if (channelConfig != null) {
-        channelConfig.l = Date.now();
-        this.dbChanged = true;
+        this.noteUse(channelConfig);
         return channelConfig;
       }
       return this.newChannelConfig(channelId);
@@ -6009,20 +6098,36 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       delete DataBase.channels[channelId];
       this.dbChanged = true;
     }
+    noteUse(row) {
+      row.l = Date.now();
+      this.useChanged = true;
+    }
     async saveDb() {
       if (DuressRuntime.active) {
         this.dbChanged = false;
         return;
       }
       if (dbAtomicConstructionDepth > 0) return;
-      if (!this.dbChanged) return;
-      const snapshot = JSON.parse(JSON.stringify(DataBase));
+      if (!this.dbChanged && !this.useChanged) return;
+      if (DataBase == null) return;
+      const content = sdcDatabaseContent(DataBase);
+      if (!this.dbChanged && this.savedContent && this.savedContent.text === content.text &&
+          this.savedContent.archive === content.archive && Date.now() - this.savedAt < SDC_LAST_USED_SAVE_INTERVAL_MS) return;
+      const snapshot = cloneSdcDatabase(DataBase);
       this.dbChanged = false;
+      this.useChanged = false;
       const job = (this.saveWriteTail || Promise.resolve()).catch(() => {})
         .then(() => Utils.StorageSave(sdcProfileStorageKey(), snapshot));
       this.saveWriteTail = job.then(() => undefined, () => undefined);
       try { await job; }
-      catch (error) { this.dbChanged = true; throw error; }
+      catch (error) {
+        this.dbChanged = true;
+        if (typeof SdcSaveFailureNotice !== 'undefined') SdcSaveFailureNotice.failed(error);
+        throw error;
+      }
+      this.savedContent = content;
+      this.savedAt = Date.now();
+      if (typeof SdcSaveFailureNotice !== 'undefined') SdcSaveFailureNotice.succeeded();
     }
     fastSaveDb() {
       this.dbChanged = true;
@@ -6031,7 +6136,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       if (this.saveDbTimeout != null) clearTimeout(this.saveDbTimeout);
       this.saveDbTimeout = setTimeout(() => {
         this.saveDbTimeout = null;
-        this.saveDb();
+        Promise.resolve(this.saveDb()).catch(() => {});
       }, 10);
     }
     formatDescriptor(descriptor) {
@@ -6274,6 +6379,16 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return null;
     }
     return entry.channelId === String(channelId || '') ? entry.token : null;
+  }
+  function renewSdcControlExchangeIntent(family, exchangeId, channelId) {
+    const parent = sdcControlExchangeIntent(family, exchangeId, channelId);
+    if (!parent) return null;
+    const record = SdcControlUserIntents.get(parent);
+    if (record.renewed) return parent;
+    const token = createSdcControlUserIntent(channelId, record.source);
+    Object.assign(SdcControlUserIntents.get(token), { expiresAt: record.expiresAt, renewed: true });
+    rememberSdcControlExchangeIntent(family, exchangeId, channelId, token);
+    return token;
   }
   function sdcControlUserIntentHasBudget(channelId, token) {
     if (!sdcControlUserIntentValid(channelId, token)) return false;
@@ -6966,6 +7081,28 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     for (const field of ['format', 'sdcSealedDb', ...SDC_SEALED_DB_HEADER_FIELDS]) if (header[field] !== undefined) bound[field] = header[field];
     return { header: bound, duressSlot };
   }
+  function cloneSdcDatabase(db) {
+    const archive = db?.portablePrivateRecovery;
+    if (!archive || typeof archive.envelope !== 'string') return JSON.parse(JSON.stringify(db));
+    const { portablePrivateRecovery: _archive, ...rest } = db;
+    const { envelope, ...archiveRest } = archive;
+    const copy = JSON.parse(JSON.stringify(rest));
+    copy.portablePrivateRecovery = { ...JSON.parse(JSON.stringify(archiveRest)), envelope };
+    return copy;
+  }
+  function sdcDatabaseContent(db) {
+    const archive = db.portablePrivateRecovery;
+    const withoutUse = (rows) => rows && typeof rows === 'object' ? Object.entries(rows).map(([id, row]) => {
+      if (!row || typeof row !== 'object') return [id, row];
+      const { l: _lastUsed, ...kept } = row;
+      return [id, kept];
+    }) : rows;
+    return {
+      archive: archive?.envelope ?? null,
+      text: JSON.stringify({ ...db, keys: withoutUse(db.keys), channels: withoutUse(db.channels),
+        portablePrivateRecovery: archive ? { ...archive, envelope: undefined } : archive }),
+    };
+  }
   async function sealDatabaseRecord(db) {
     const key = SdcSealingKeys.get(String(db?.dbCheck || ''));
     if (!key) throw new Error('Database sealing key is unavailable; the database was not written');
@@ -6975,7 +7112,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       if (!SdcDuressSlotFiller) SdcDuressSlotFiller = await createDuressSlotFiller();
       duressSlot = SdcDuressSlotFiller;
     }
-    const body = JSON.parse(JSON.stringify(db));
+    const body = cloneSdcDatabase(db);
     for (const field of SDC_SEALED_DB_HEADER_FIELDS) delete body[field];
     if (body.plausibleDeniability) { delete body.plausibleDeniability.kdf; delete body.plausibleDeniability.check; delete body.plausibleDeniability.vault; }
     const header = sealedDatabaseHeader(db);
@@ -7175,16 +7312,71 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const bound = String(record.identityBoundDiscordAccountId || '');
     return SDC_ACCOUNT_ID_PATTERN.test(bound) ? bound : null;
   }
+  async function readSdcProfileRecord(storageKey, attempts = 3, delayMs = 400) {
+    let cause = null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      try {
+        const record = await Utils.StorageLoad(storageKey);
+        if (record == null) return null;
+        if (typeof record === 'object' && !Array.isArray(record)) return record;
+        cause = new Error('The stored SDC profile is not a database record');
+      } catch (error) { cause = error; }
+    }
+    console.error('[SDC][PROFILE][v70.26.7] the stored SDC profile cannot be read; nothing was changed', cause?.message || cause);
+    const error = new Error('The stored SDC profile cannot be read');
+    error.code = 'SDC_PROFILE_UNREADABLE';
+    error.storageKey = storageKey;
+    throw error;
+  }
+  function showSdcProfileUnreadableWindow() {
+    const pick = (en, fr) => SdcUiI18n.pick(en, fr);
+    return new Promise((resolve) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'SDC_PROFILE_UNREADABLE';
+      wrapper.innerHTML = `<div class="sdc">
+<div class="sdc-cover"></div>
+<div class="sdc-overlay">
+    <div class="sdc-window" role="alertdialog" aria-modal="true" style="min-width:480px;max-width:620px">
+        <div style="margin:20px 20px 0"><h4>${pick('Your SDC database cannot be read', 'Ta base SDC est illisible')}</h4></div>
+        <div style="display:block;margin:12px 20px;line-height:1.45">
+            <p style="display:block;line-height:1.45">${pick('A database exists or may exist on this computer, but SDC could not read it. Nothing was changed.',
+              'Une base existe, ou existe peut-être, sur cet ordinateur, mais SDC n’a pas pu la lire. Rien n’a été modifié.')}</p>
+            <p style="display:block;line-height:1.45;margin-top:10px">${pick('Try again, or restart Discord. Only if it never works: restore your exported backup (.dat).',
+              'Réessaie, ou redémarre Discord. Seulement si ça ne marche jamais : restaure ta sauvegarde exportée (.dat).')}</p>
+        </div>
+        <div class="sdc-footer" style="padding:10px">
+            <button type="button" class="SDC_UNREADABLE_CANCEL sdc-lnkbtn"><p>${pick('Discord without SDC', 'Discord sans SDC')}</p></button>
+            <button type="button" class="SDC_UNREADABLE_REPLACE sdc-rbtn" style="margin:0 4px">${pick('Replace it…', 'La remplacer…')}</button>
+            <button type="button" class="SDC_UNREADABLE_RETRY sdc-btn">${pick('Try again', 'Réessayer')}</button>
+        </div>
+    </div>
+</div>
+</div>`;
+      const done = (choice) => { try { wrapper.remove(); } catch (_) {} resolve(choice); };
+      wrapper.querySelector('.SDC_UNREADABLE_RETRY')?.addEventListener('click', () => done('retry'));
+      wrapper.querySelector('.SDC_UNREADABLE_CANCEL')?.addEventListener('click', () => done('cancel'));
+      wrapper.querySelector('.SDC_UNREADABLE_REPLACE')?.addEventListener('click', async () => {
+        let accepted = false;
+        try {
+          accepted = (await PopupManager.NewPromise(pick(
+            'The unreadable database of this computer will be REPLACED for good by the backup you import or by the new database you create. Continue?',
+            'La base illisible de cet ordinateur sera REMPLACÉE définitivement par la sauvegarde que tu importes ou par la nouvelle base que tu crées. Continuer ?'), true)) === true;
+        } catch (_) {}
+        if (accepted) done('replace');
+      });
+      document.body.appendChild(wrapper);
+    });
+  }
   async function resolveSdcProfileForAccount(accountId) {
     const id = String(accountId || '');
-    let legacy = null;
-    try { legacy = await Utils.StorageLoad(SDC_LEGACY_PROFILE_STORAGE_KEY); } catch (_) {}
     if (!SDC_ACCOUNT_ID_PATTERN.test(id))
-      return { accountId: null, storageKey: SDC_LEGACY_PROFILE_STORAGE_KEY, record: legacy, otherOwner: null };
+      return { accountId: null, storageKey: SDC_LEGACY_PROFILE_STORAGE_KEY,
+        record: await readSdcProfileRecord(SDC_LEGACY_PROFILE_STORAGE_KEY), otherOwner: null };
     const ownKey = sdcAccountProfileStorageKey(id);
-    let own = null;
-    try { own = await Utils.StorageLoad(ownKey); } catch (_) {}
+    const own = await readSdcProfileRecord(ownKey);
     if (own != null) return { accountId: id, storageKey: ownKey, record: own, otherOwner: null };
+    const legacy = await readSdcProfileRecord(SDC_LEGACY_PROFILE_STORAGE_KEY);
     if (legacy == null) return { accountId: id, storageKey: ownKey, record: null, otherOwner: null };
     const index = await loadSdcProfileIndex();
     const owner = index.legacyOwner || sdcClearProfileOwner(legacy);
@@ -7478,6 +7670,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     installSdcConsoleCommands();
     if (!installDiscordHooks(modules, permissionEvaluatorCan)) return -1;
     Style.Inject();
+    SdcPasswordLengthGuard.install();
     EarlyLockBootstrap.install();
     LockedSendGuard.install('startup');
     installMissingUploadHookGuard();
@@ -8313,7 +8506,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       if (!isSdcProfileStorageKey(key)) return await sdcRealStorageSave(key, value);
       if (SdcMainDatabasePersistenceFrozen && value !== SdcMainDatabaseImportTarget)
         throw new Error('Database import in progress; stale write rejected');
-      const snapshot = value == null ? value : JSON.parse(JSON.stringify(value));
+      const snapshot = value == null ? value : cloneSdcDatabase(value);
       const job = SdcMainDatabaseWriteTail.catch(() => {}).then(async () => {
         if (SdcMainDatabasePersistenceFrozen && value !== SdcMainDatabaseImportTarget)
           throw new Error('Database import in progress; stale queued write rejected');
@@ -8339,7 +8532,19 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         (async () => {
           const selfTest = await this.CryptoSelfTest();
           if (!reload) {
-            const resolution = await resolveSdcProfileForAccount(await waitForSdcCurrentAccountId());
+            let resolution = null;
+            try {
+              resolution = await resolveSdcProfileForAccount(await waitForSdcCurrentAccountId());
+            } catch (error) {
+              if (error?.code !== 'SDC_PROFILE_UNREADABLE') throw error;
+              const choice = await showSdcProfileUnreadableWindow();
+              if (choice === 'retry') { this.LoadDb(callback, failCallback); return; }
+              if (choice !== 'replace') { if (failCallback) failCallback(); return; }
+              activateSdcProfile({ accountId: sdcCurrentDiscordAccountId(), storageKey: error.storageKey });
+              DataBase = null;
+              this.NewDb(callback, () => this.LoadDb(callback, failCallback));
+              return;
+            }
             if (resolution.otherOwner) {
               const choice = await showSdcProfileChoiceWindow(resolution.otherOwner, resolution.accountId);
               if (choice === 'cancel') {
@@ -8447,7 +8652,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             };
             if (DataBase.isEncrypted) {
               const newdbCallback = () => {
-                this.NewDb(callback);
+                this.NewDb(callback, () => UnlockWindow.Show(passwordCallback, newdbCallback, failCallback));
               };
               const passwordCallback = async (password) => {
                 try {
@@ -8472,7 +8677,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
                     );
                     if (!(await verifyDbKey(dbKey, DataBase.dbCheck, SDC_DB_CHECK_TEXT_V3))) {
                       showUnlockProblem(null);
-                      UnlockWindow.Show(passwordCallback, newdbCallback);
+                      UnlockWindow.Show(passwordCallback, newdbCallback, failCallback);
                       return;
                     }
                     if (isSealedDatabaseRecord(DataBase)) DataBase = await unsealDatabaseRecord(DataBase, dbKey);
@@ -8512,7 +8717,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
                       DataBase.dbKdfIterations || SDC_DB_LEGACY_PBKDF2_ITERATIONS
                     );
                     if (!(await verifyDbKey(oldDbKey, DataBase.dbCheck, SDC_DB_CHECK_TEXT_V2))) {
-                      UnlockWindow.Show(passwordCallback, newdbCallback);
+                      UnlockWindow.Show(passwordCallback, newdbCallback, failCallback);
                       return;
                     }
                     await migrateDatabaseCryptoV2ToV3(password, oldDbKey);
@@ -8533,7 +8738,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
                 } catch (error) {
                   console.error('[SDC][CRYPTO] database unlock/migration failed', error);
                   showUnlockProblem(error);
-                  UnlockWindow.Show(passwordCallback, newdbCallback);
+                  UnlockWindow.Show(passwordCallback, newdbCallback, failCallback);
                 }
               };
               UnlockWindow.Show(passwordCallback, newdbCallback, failCallback);
@@ -8548,7 +8753,13 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           } else {
             this.NewDb(callback, failCallback);
           }
-        })();
+        })().catch((error) => {
+          console.error('[SDC][VAULT][v70.26.7] database opening failed', error);
+          try {
+            BdApi?.UI?.showToast?.(SdcUiI18n.pick(`SDC could not open its database: ${error?.message || error}. Restart Discord.`,
+              `SDC n’a pas pu ouvrir sa base : ${error?.message || error}. Redémarre Discord.`), { type: 'error', timeout: 15000 });
+          } catch (_) {}
+        });
       },
       SaveDb: async () => await dbManager.saveDb(),
       saveDbTimeout: null,
@@ -9642,6 +9853,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             channelId,
             userId,
           });
+          if (!autoOnMessage) {
+            try {
+              SecureComposer.toast(SdcUiI18n.pick('A key exchange with this contact is already in progress. Wait for it to finish, then try again.',
+                'Un échange de clés avec ce contact est déjà en cours. Attends qu’il se termine, puis réessaie.'), 'info');
+            } catch (_) {}
+          }
           return 0;
         }
         const userIntent = createSdcControlUserIntent(channelId, 'explicit-kex-start');
@@ -9695,7 +9912,14 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           exchangeId,
         });
         try { await sendDeviceAnnouncement(channelId, false, { userIntent }); } catch (_) {}
-        await this.SendSystemMessage(channelId, sysMsg, { userIntent });
+        try {
+          await this.SendSystemMessage(channelId, sysMsg, {
+            userIntent: renewSdcControlExchangeIntent('kex', exchangeId, channelId) || userIntent,
+          });
+        } catch (error) {
+          abortPendingV3Exchange(exchangeId, 'init-send-failed');
+          throw error;
+        }
         initState.initMessage = sysMsg;
         armV3Retransmission(initState, sysMsg, 'INIT_SENT');
         channelConfig =
@@ -28078,7 +28302,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       const announcement = await buildLocalDeviceAnnouncement(channelId, local, asyncPrekey);
       await persistLocalDeviceMetadata();
       await sendSignedDeviceControl(channelId, 'DEVICE ANNOUNCE', announcement, userIntent);
-      await publishDeviceTrustBeforeActivity(channelId, userIntent);
+      await publishDeviceTrustBeforeActivity(channelId, userIntent, { firstAnnouncement: !(previousLast > 0) });
       if (announcedExceptSharedKeyFanout) {
         try {
           if ((await pqMlKemBackendStatus()).supported)
@@ -28768,6 +28992,11 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       createdAt: info.generatedAt }, oldMessage ? 'device-trust-history' : 'device-trust');
     if (record.revokedAt) return { record, outcome: 'revoked' };
     if (isLocal) return { record, outcome: 'local' };
+    if (senderId === ownId && typeof info.accountIdentityPublicKey === 'string' &&
+        info.accountIdentityPublicKey === currentIdentityPublicKeyUrl() && record.adoptedIdentityPublicKey !== info.accountIdentityPublicKey) {
+      record.adoptedIdentityPublicKey = info.accountIdentityPublicKey;
+      Utils.dbChanged = true;
+    }
     let outcome = 'unchanged';
     let pinnedNow = false;
     const subject = { deviceId: info.deviceId, devicePublicKey: info.devicePublicKey, signingPublicKey: info.signingPublicKey };
@@ -33811,7 +34040,25 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       try { scalar.fill(0); pkcs8?.fill?.(0); } catch (_) {}
     }
   }
-  async function publishPendingIdentityRotations(channelId, userIntent = null) {
+  function identityKeyMessageStillNeeded(rotation, keyMessage) {
+    const rows = DataBase.identityRotations || [];
+    const at = rows.findIndex((row) => row?.statement?.rotationId === rotation.statement.rotationId);
+    const reached = new Set([rotation, ...(at < 0 ? [] : rows.slice(at).filter((row) => row?.appliedAt))].map((row) => row.statement.newIdentityPublicKey));
+    return Object.keys(keyMessage?.wrapped || {}).some((deviceId) => {
+      const record = getDeviceRecord(rotation.statement.accountId, deviceId);
+      return !record || (!record.revokedAt && !reached.has(record.adoptedIdentityPublicKey));
+    });
+  }
+  function dmContactKnownSince(channelId) {
+    const channel = Discord.getChannel?.(String(channelId));
+    if (channel?.type !== 1 || !Array.isArray(channel.recipients)) return 0;
+    const ownId = String(Discord.getCurrentUser().id);
+    const contactId = channel.recipients.map((row) => String(row?.id || row)).find((id) => id !== ownId);
+    if (!contactId) return 0;
+    const peer = getPeerIdentityRecord(contactId);
+    return peer ? Number(peer.firstSeen || 0) : Infinity;
+  }
+  async function publishPendingIdentityRotations(channelId, userIntent = null, { firstAnnouncement = false } = {}) {
     const rotations = (DataBase.identityRotations || []).filter((row) => row?.appliedAt && row.oldIdentityPrivateKey);
     if (!rotations.length) return 0;
     const local = await ensureLocalDeviceIdentity();
@@ -33821,9 +34068,17 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     let sent = 0;
     const channelConfig = DataBase.channels?.[channelKey] || null;
     const channelKeyCreatedAt = Number(channelConfig?.cryptoProtocol === 3 && DataBase.keys?.[channelConfig?.k]?.r || 0);
+    const contactSince = firstAnnouncement && !channelConfig?.k ? dmContactKnownSince(channelKey) : 0;
     for (const rotation of rotations) {
       const statement = rotation.statement;
       if (published.has(statement.rotationId)) continue;
+      if (contactSince > Number(rotation.appliedAt)) {
+        published.add(statement.rotationId);
+        local.announcedIdentityRotations[channelKey] = Array.from(published).slice(-SDC_IDENTITY_ROTATIONS_KEPT);
+        await persistLocalDeviceMetadata();
+        console.log('[SDC][IDENTITY-ROTATION][v70.26.6] rotation not needed: this contact was met after it', { rotationId: statement.rotationId });
+        continue;
+      }
       if (channelKeyCreatedAt && channelKeyCreatedAt > Number(rotation.appliedAt || 0)) {
         published.add(statement.rotationId);
         local.announcedIdentityRotations[channelKey] = Array.from(published).slice(-SDC_IDENTITY_ROTATIONS_KEPT);
@@ -33857,6 +34112,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         try { Utils.FastSaveDb(); } catch (_) {}
       }
       for (const keyMessage of rotation.keyMessages || []) {
+        if (!identityKeyMessageStillNeeded(rotation, keyMessage)) continue;
         await sendSignedDeviceControl(channelId, 'IDENTITY KEY', {
           protocol: SDC_DEVICE_PROTOCOL, type: 'IDENTITY_KEY', accountId: statement.accountId,
           channelId: channelKey, generatedAt: Date.now(), rotationId: statement.rotationId,
@@ -33928,7 +34184,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     return true;
   }
-  async function publishDeviceTrustBeforeActivity(channelId, userIntent = null) {
+  async function publishDeviceTrustBeforeActivity(channelId, userIntent = null, options = undefined) {
     warnIfLocalDevicePending();
     if (userIntent && !OwnDeviceCleanupDone) {
       const timer = setTimeout(() => {
@@ -33939,7 +34195,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }, 4000);
       try { timer?.unref?.(); } catch (_) {}
     }
-    try { await publishPendingIdentityRotations(channelId, userIntent); }
+    try { await publishPendingIdentityRotations(channelId, userIntent, options); }
     catch (error) { console.warn('[SDC][IDENTITY-ROTATION][v70.18.0] rotation publication deferred', error); }
     try { await ensureDeviceTrustPublished(channelId, userIntent); }
     catch (error) { console.warn('[SDC][DEVICE-TRUST][v70.18.0] DEVICE TRUST publication deferred', error); }
@@ -34009,7 +34265,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         throw new Error('IDENTITY ROTATE envelope signature is invalid');
     } else {
       const error = new Error('IDENTITY ROTATE does not chain from the identity pinned for this account');
-      error.code = own ? 'SDC_OWN_ROTATION_UNCHAINED' : 'SDC_HISTORICAL_IDENTITY_SUPERSEDED';
+      const applied = own ? knownIdentityRotation(statement.rotationId) : null;
+      const ownHistory = !!applied?.appliedAt && applied.statement.oldIdentityPublicKey === statement.oldIdentityPublicKey &&
+        applied.statement.newIdentityPublicKey === statement.newIdentityPublicKey;
+      error.code = own && !ownHistory ? 'SDC_OWN_ROTATION_UNCHAINED' : 'SDC_HISTORICAL_IDENTITY_SUPERSEDED';
       throw error;
     }
     const issuerRecord = getDeviceRecord(senderId, statement.issuerDeviceId);
@@ -36487,9 +36746,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           <form class="sdc-window SDC_BACKUP_FORM" style="width:calc(100vw - 32px);max-width:660px;min-width:0;box-sizing:border-box">
             <h4 style="margin-top:20px">${exporting ? t('Export encrypted backup', 'Exporter une sauvegarde chiffrée') : t('Import encrypted backup', 'Importer une sauvegarde chiffrée')}</h4>
             <p style="margin-top:14px">${exporting ? t('The .dat contains private recovery keys and retained history. Keep it and its passphrase secure.', 'Le .dat contient les clés privées de récupération et l’historique conservé. Protège ce fichier et sa phrase de passe.') : t('Enter the password for the backup you want to open. The current database is kept until authentication succeeds.', 'Saisis le mot de passe de la sauvegarde à ouvrir. La base courante est conservée jusqu’à la réussite de l’authentification.')}</p>
-            <label style="display:block;margin-top:14px">${newPassword ? t('Backup passphrase', 'Phrase de passe de la sauvegarde') : t('Database / backup password', 'Mot de passe de la base / sauvegarde')}<input class="SDC_BACKUP_PASSWORD" type="password" autocomplete="${newPassword ? 'new-password' : 'current-password'}"></label>
-            ${newPassword ? `<label style="display:block;margin-top:14px">${t('Confirm passphrase', 'Confirmer la phrase de passe')}<input class="SDC_BACKUP_CONFIRM" type="password" autocomplete="new-password"></label>` : ''}
-            ${alternateRequired ? `<label style="display:block;margin-top:14px">${t('Configured Duress password', 'Mot de passe Duress configuré')}<input class="SDC_BACKUP_ALTERNATE" type="password" autocomplete="current-password"></label><p>${t('This password opens the independent alternate profile in the backup.', 'Ce mot de passe ouvre le profil alternatif indépendant de la sauvegarde.')}</p>` : ''}
+            <label style="display:block;margin-top:14px">${newPassword ? t('Backup passphrase', 'Phrase de passe de la sauvegarde') : t('Database / backup password', 'Mot de passe de la base / sauvegarde')}<input class="SDC_BACKUP_PASSWORD" type="password" style="display:block;width:100%;box-sizing:border-box;margin-top:8px" autocomplete="${newPassword ? 'new-password' : 'current-password'}"></label>
+            ${newPassword ? `<label style="display:block;margin-top:14px">${t('Confirm passphrase', 'Confirmer la phrase de passe')}<input class="SDC_BACKUP_CONFIRM" type="password" style="display:block;width:100%;box-sizing:border-box;margin-top:8px" autocomplete="new-password"></label>` : ''}
+            ${alternateRequired ? `<label style="display:block;margin-top:14px">${t('Configured Duress password', 'Mot de passe Duress configuré')}<input class="SDC_BACKUP_ALTERNATE" type="password" style="display:block;width:100%;box-sizing:border-box;margin-top:8px" autocomplete="current-password"></label><p>${t('This password opens the independent alternate profile in the backup.', 'Ce mot de passe ouvre le profil alternatif indépendant de la sauvegarde.')}</p>` : ''}
             <div class="SDC_BACKUP_ERROR" role="alert"></div>
             <div class="sdc-footer"><button type="button" class="sdc-lnkbtn SDC_BACKUP_CANCEL">${t('Cancel', 'Annuler')}</button><button class="sdc-btn" type="submit">${exporting ? t('Export', 'Exporter') : t('Open', 'Ouvrir')}</button></div>
           </form>
@@ -43008,6 +43267,21 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     return false;
   }
+  function describeKexFailure(error) {
+    const text = String(error?.message || error || '');
+    const code = String(error?.code || '');
+    if (code === 'SDC_AUTOMATIC_CONTROL_BUDGET_EXHAUSTED' || code === 'SDC_OUTBOUND_BURST_BLOCKED' || /budget exhausted/.test(text))
+      return 'limite anti-spam de SDC atteinte';
+    if (code === 'SDC_INVISIBLE_AUTOMATIC_CONTROL_BLOCKED') return 'réponse automatique suspendue en invisible';
+    if (/permitted time window|no valid timestamp/.test(text)) return 'message trop ancien ou horloge décalée';
+    if (/replacement was rejected/.test(text)) return 'nouvelle identité refusée par toi';
+    if (/same SDC account identity/.test(text)) return 'les deux comptes ont la même identité SDC';
+    if (/already active/.test(text)) return 'un échange est déjà en cours avec ce contact';
+    if (/Replayed|already consumed|No valid pending/.test(text)) return 'échange déjà terminé ou abandonné';
+    if (/signature/i.test(text)) return 'signature invalide';
+    if (/confirmation failed|proof failed|mismatch|Incomplete|does not match/.test(text)) return 'données non conformes';
+    return 'contrôles de sécurité stricts';
+  }
   async function handleDhKeySystemMessage(message, sysmsg, oldMessage, userId, channelConfig) {
     {
       renderSdcVisualCryptoControl(message, 'KEX v3', 'INIT', { bucket: 'kex', direction: sdcVisualControlDirection(message, oldMessage), status: oldMessage && String(message?.author?.id || '') !== String(Discord.getCurrentUser()?.id || '') ? 'historical' : 'progress', detail: 'démarrage de l’échange de clé' });
@@ -43015,6 +43289,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       const protocol = getSystemMessageProperty('protocol', sysmsg);
       if (protocol === '3') {
         let exchangeId = null;
+        let responseUnsent = false;
         try {
           exchangeId = validateV3ExchangeId(
             getSystemMessageProperty('exchangeId', sysmsg)
@@ -43177,8 +43452,11 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             responseMessage,
             createdAt: Date.now(),
           });
+          responseUnsent = true;
           try { await sendDeviceAnnouncement(message.channel_id, false, { userIntent: sdcControlExchangeIntent('kex', getSystemMessageProperty('exchangeId', sysmsg), message.channel_id) }); } catch (_) {}
+          renewSdcControlExchangeIntent('kex', exchangeId, message.channel_id);
           await Utils.SendSystemMessage(message.channel_id, responseMessage);
+          responseUnsent = false;
           armV3Retransmission(state, responseMessage, 'RESP_SENT');
           channelConfig.w = 1;
           Utils.dbChanged = true;
@@ -43191,7 +43469,16 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           return true;
         } catch (error) {
           console.error('[SDC][CRYPTO] kex:v3 INIT failed', error);
-          renderSdcVisualCryptoControl(message, 'KEX v3', 'INIT rejeté', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: 'contrôles de sécurité stricts' });
+          if (responseUnsent) {
+            abortPendingV3Exchange(exchangeId, 'response-send-failed');
+            renderSdcVisualCryptoControl(message, 'KEX v3', 'réponse non envoyée', { bucket: 'kex', status: 'warning', direction: 'reçu', detail: 'relance un échange de clés' });
+            try {
+              SecureComposer.toast(SdcUiI18n.pick('SDC could not send its answer to this key exchange. Start a new key exchange.',
+                'SDC n’a pas pu envoyer sa réponse à cet échange de clés. Relance un échange de clés.'), 'error');
+            } catch (_) {}
+            return true;
+          }
+          renderSdcVisualCryptoControl(message, 'KEX v3', 'INIT rejeté', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: describeKexFailure(error) });
           return true;
         }
       }
@@ -43391,8 +43678,15 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             `*keyConfirm*: \`${Utils.BytesToBase64url(initiatorProof)}\`\n` +
             `*signature*: \`${Utils.PayloadEncode(confirmSignature)}\``;
           state.confirmMessage = confirmMessage;
-          await Utils.SendSystemMessage(message.channel_id, confirmMessage);
+          let confirmSent = true;
+          try { await Utils.SendSystemMessage(message.channel_id, confirmMessage); }
+          catch (error) {
+            confirmSent = false;
+            console.error('[SDC][CRYPTO][v70.26.7] KEX v3 CONFIRM not sent; one retry follows', error);
+            renderSdcVisualCryptoControl(message, 'KEX v3', 'confirmation non envoyée', { bucket: 'kex', status: 'warning', direction: 'reçu', detail: 'nouvel essai dans quelques secondes' });
+          }
           armV3Retransmission(state, confirmMessage, 'CONFIRM_SENT');
+          if (!confirmSent) return true;
           console.log('[SDC][CRYPTO] kex:v3-confirm-sent', {
             userId,
             exchangeId,
@@ -43401,7 +43695,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           return true;
         } catch (error) {
           console.error('[SDC][CRYPTO] kex:v3 DH RESPONSE failed', error);
-          renderSdcVisualCryptoControl(message, 'KEX v3', 'RESP rejetée', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: 'contrôles de sécurité stricts' });
+          renderSdcVisualCryptoControl(message, 'KEX v3', 'RESP rejetée', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: describeKexFailure(error) });
           return true;
         }
       }
@@ -43531,7 +43825,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         `*transcriptHash*: \`${Utils.BytesToBase64url(state.transcriptHash)}\`\n` +
         `*keyConfirm*: \`${Utils.BytesToBase64url(ackProof)}\`\n` +
         `*signature*: \`${Utils.PayloadEncode(ackSignature)}\``;
-      await Utils.SendSystemMessage(message.channel_id, ackMessage);
+      try { await Utils.SendSystemMessage(message.channel_id, ackMessage); }
+      catch (error) { console.error('[SDC][CRYPTO][v70.26.7] KEX v3 ACK not sent; the contact\'s next CONFIRM gets it', error); }
       try {
         await sendDeviceAnnouncement(message.channel_id, true, { userIntent: sdcControlExchangeIntent('kex', getSystemMessageProperty('exchangeId', sysmsg), message.channel_id) });
       } catch (announceError) {
@@ -43564,7 +43859,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return true;
     } catch (error) {
       console.error('[SDC][CRYPTO] kex:v3 CONFIRM failed', error);
-      renderSdcVisualCryptoControl(message, 'KEX v3', 'CONFIRM rejeté', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: 'état cryptographique inchangé' });
+      renderSdcVisualCryptoControl(message, 'KEX v3', 'CONFIRM rejeté', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: describeKexFailure(error) });
       return true;
     }
   }
@@ -43697,7 +43992,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return true;
     } catch (error) {
       console.error('[SDC][CRYPTO] kex:v3 ACK failed', error);
-      renderSdcVisualCryptoControl(message, 'KEX v3', 'ACK rejeté', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: 'échange non finalisé' });
+      renderSdcVisualCryptoControl(message, 'KEX v3', 'ACK rejeté', { bucket: 'kex', status: 'rejected', direction: 'reçu', detail: describeKexFailure(error) });
       return true;
     }
   }
@@ -67445,6 +67740,53 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       void this.lock(`idle:${reason}`);
       return true;
     },
+    async saveBeforeLock(attempts = 3, delayMs = 1000) {
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        try { await Utils.SaveDb(); return true; }
+        catch (error) { console.warn('[SDC][AUTOLOCK][v70.26.7] final DB save failed', error?.message || error); }
+      }
+      return false;
+    },
+    waitForSaveOrChoice(mask) {
+      if (!mask) return Promise.resolve(false);
+      return new Promise((resolve) => {
+        const pick = (en, fr) => SdcUiI18n.pick(en, fr);
+        const box = document.createElement('div');
+        box.style.cssText = 'max-width:560px;padding:24px;text-align:center;line-height:1.5';
+        const text = document.createElement('div');
+        text.setAttribute('role', 'alert');
+        text.textContent = pick('SDC could not save your latest changes (disk full?). Locking now would lose them. Free some disk space, then try again.',
+          'SDC n’a pas pu enregistrer tes derniers changements (disque plein ?). Verrouiller maintenant les ferait perdre. Libère de la place, puis réessaie.');
+        const button = (label, css) => {
+          const node = document.createElement('button');
+          node.type = 'button';
+          node.textContent = label;
+          node.style.cssText = 'margin:18px 6px 0;padding:9px 16px;border-radius:4px;font:600 14px system-ui,sans-serif;cursor:pointer;' + css;
+          return node;
+        };
+        const retry = button(pick('Save and lock', 'Enregistrer et verrouiller'), 'border:0;background:#72dac7;color:#0b0c0f');
+        const force = button(pick('Lock and lose them', 'Verrouiller et les perdre'), 'border:1px solid #f04747;background:transparent;color:#f04747');
+        const swallow = (event) => {
+          if (box.contains(event.target)) return;
+          event.preventDefault(); event.stopImmediatePropagation();
+          try { retry.focus(); } catch (_) {}
+        };
+        const done = (saved) => { window.removeEventListener('keydown', swallow, true); resolve(saved); };
+        retry.addEventListener('click', async () => {
+          retry.disabled = true;
+          const saved = await this.saveBeforeLock(1);
+          retry.disabled = false;
+          if (saved) done(true);
+        });
+        force.addEventListener('click', () => done(false));
+        box.append(text, retry, force);
+        mask.textContent = '';
+        mask.appendChild(box);
+        window.addEventListener('keydown', swallow, true);
+        try { retry.focus(); } catch (_) {}
+      });
+    },
     async lock(reason = 'idle', options = null) {
       if (this.lockInProgress) return false;
       const forced = options?.force === true;
@@ -67459,7 +67801,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         mask.textContent = '🔒 SDC locked — locking secure vault…';
         document.documentElement.appendChild(mask);
       } catch (_) {}
-      try { await Utils.SaveDb(); } catch (error) { console.warn('[SDC][AUTOLOCK][v70.2] final DB save failed', error); }
+      const saved = await this.saveBeforeLock();
       let navigation = { ok: false, method: 'not-attempted', path: null };
       try {
         navigation = await navigateDiscordSpaHome();
@@ -67468,6 +67810,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }
       this.lastNavigationMethod = String(navigation?.method || 'unknown');
       this.lastNavigationSucceeded = navigation?.ok === true;
+      if (!saved && !forced) await this.waitForSaveOrChoice(document.getElementById('SDC_AUTOLOCK_MASK'));
       try { this.stop(); } catch (_) {}
       try { Unload(); } catch (error) { console.warn('[SDC][AUTOLOCK][v70.3.2] unload failed', error); }
       if (DuressRuntime.active) {
@@ -68868,7 +69211,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     scanEncryptedAttachmentDownloadLinks();
     installEncryptedImageContextMenu();
     dbSaveInterval = setInterval(() => {
-      Utils.SaveDb();
+      Promise.resolve(Utils.SaveDb()).catch(() => {});
     }, 10000);
     KeyRotators = {};
     if (DataBase.keyRotators != null) {
@@ -68952,6 +69295,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     PopupManager.Remove();
     KeyVisualizerWindow.Remove();
     clearInterval(dbSaveInterval);
+    dbManager.savedContent = null;
     ImageZoom.observer.disconnect();
     clearGifBlobMediaCache();
     Utils.Log('unloaded');
