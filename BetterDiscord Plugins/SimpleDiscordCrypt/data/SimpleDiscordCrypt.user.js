@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.8.0
+// @version      1.7.8.1
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.14';
+    window.SdcRuntimeBuild = () => 'v70.26.15';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.14] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.15] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.72';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.73';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -17435,7 +17435,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           keywaitingMessages[networkKeyIdBase64] = waitingMessages = [];
         waitingMessages.push([Object.assign({}, message), payload, message]);
         message.content = unknownKeyMessage;
-        if (typeof noteMissingGroupKey === 'function') noteMissingGroupKey(channelId, networkKeyIdBase64);
+        if (typeof noteMissingGroupKey === 'function') noteMissingGroupKey(channelId);
         message.embeds = [];
         message.attachments = [];
         return false;
@@ -44667,15 +44667,30 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   const SDC_GROUP_KEY_RECOVERY_PAGE_DELAY_MS = 300;
   const MissingGroupKeyNotices = new Set();
   let groupKeyRecoveryRunning = false;
-  function noteMissingGroupKey(channelId, scopedKeyId) {
-    const channel = Discord.getChannel(String(channelId || ''));
-    if (!channel || channel.type === 1 || DuressRuntime.active || String(Cache.channelId || '') !== String(channelId)) return;
-    const id = `${channelId}|${scopedKeyId}`;
-    if (MissingGroupKeyNotices.has(id)) return;
-    MissingGroupKeyNotices.add(id);
-    SecureComposer.toast(SdcUiI18n.pick(
-      'This device does not have the GROUP key of some messages here. SDC menu › Recover a missing key.',
-      'Cet appareil n’a pas la clé de groupe de certains messages ici. Menu SDC › Retrouver une clé manquante.'), 'error');
+  let missingGroupKeyOfferTimer = null;
+  function noteMissingGroupKey(channelId) {
+    if (DuressRuntime.active || String(Cache.channelId || '') !== String(channelId || '')) return;
+    clearTimeout(missingGroupKeyOfferTimer);
+    missingGroupKeyOfferTimer = setTimeout(() => {
+      offerMissingGroupKeySearch(String(channelId)).catch((error) =>
+        console.warn('[SDC][GROUP-RECOVERY][v70.26.15] search offer failed: ' + String(error?.message || error)));
+    }, 1200);
+  }
+  async function offerMissingGroupKeySearch(channelId) {
+    const channel = Discord.getChannel(channelId);
+    if (!channel || channel.type === 1 || DuressRuntime.active || !DataBase || DataBase.isSecondary || groupKeyRecoveryRunning ||
+        String(Cache.channelId || '') !== channelId) return false;
+    const rows = missingGroupKeyRows(channelId);
+    const fresh = Array.from(rows.keys()).filter((id) => !MissingGroupKeyNotices.has(`${channelId}|${id}`));
+    if (!fresh.length) return false;
+    for (const id of fresh) MissingGroupKeyNotices.add(`${channelId}|${id}`);
+    const count = Array.from(rows.values()).reduce((sum, info) => sum + info.count, 0);
+    const database = DataBase, databaseKey = Cache.dbKey;
+    const accepted = await PopupManager.NewPromise(SdcUiI18n.pick(
+      `${count} message(s) of this group use a key this device does not have. Search for it in your private conversations? Nothing is sent. You can also do it later: SDC menu › Recover a missing key.`,
+      `${count} message(s) de ce groupe utilisent une clé que cet appareil n’a pas. La chercher dans tes conversations privées ? Rien n’est envoyé. Tu peux aussi le faire plus tard : menu SDC › Retrouver une clé manquante.`), true);
+    if (!accepted || DataBase !== database || Cache.dbKey !== databaseKey) return false;
+    return await recoverMissingGroupKeys(channelId);
   }
   function missingGroupKeyRows(channelId) {
     const rows = new Map();
@@ -44828,15 +44843,16 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     return readable.size;
   }
-  async function recoverMissingGroupKeys() {
+  async function recoverMissingGroupKeys(requestedChannelId = Cache.channelId) {
     const say = (en, fr, kind = 'error') => SecureComposer.toast(SdcUiI18n.pick(en, fr), kind);
-    const channelId = String(Cache.channelId || '');
+    const tell = (en, fr) => PopupManager.New(SdcUiI18n.pick(en, fr), () => {}, null, true);
+    const channelId = String(requestedChannelId || '');
     const channel = Discord.getChannel(channelId);
     if (!channel || channel.type === 1 || DuressRuntime.active || !DataBase || DataBase.isSecondary) return false;
     if (groupKeyRecoveryRunning) { say('A search is already running.', 'Une recherche est déjà en cours.'); return false; }
     const missing = missingGroupKeyRows(channelId);
     if (!missing.size) {
-      say('No unreadable message is loaded here. Scroll up to it, then try again.',
+      tell('No unreadable message is loaded here. Scroll up to it, then try again.',
         'Aucun message illisible n’est chargé ici. Remonte jusqu’à lui, puis recommence.');
       return false;
     }
@@ -44873,25 +44889,24 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             const readable = await decryptRecoveredGroupMessages(scopedId);
             recovered++;
             console.log(`[SDC][GROUP-RECOVERY][v70.26.13] GROUP key recovered; ${readable}/${count} waiting message(s) readable`);
-            say(`Key recovered: ${readable} of ${count} message(s) readable.`, `Clé retrouvée : ${readable} message(s) sur ${count} lisibles.`,
-              readable ? 'success' : 'error');
+            tell(`Key recovered: ${readable} of ${count} message(s) readable.`, `Clé retrouvée : ${readable} message(s) sur ${count} lisibles.`);
             await offerRecoveredGroupKey(channelId, keyHash, descriptor, assertCurrent);
           } finally { for (const share of shares) share.keyBytes.fill(0); }
         }
       }
-      if (missing.size && !peers.length) say(
+      if (missing.size && !peers.length) tell(
         'No search possible: verify the identity of the author of these messages, with a private conversation, then try again.',
         'Recherche impossible : vérifie l’identité de l’auteur de ces messages, avec une conversation privée, puis recommence.');
       else if (missing.size) {
         console.warn(`[SDC][GROUP-RECOVERY][v70.26.13] ${missing.size} key(s) not found; shares under an unknown DM key: ${totals.noDmKey}, refused: ${totals.refused}`);
-        if (totals.stoppedEarly) say('Search stopped before the beginning of the conversation; the key may be further back.',
+        if (totals.stoppedEarly) tell('Search stopped before the beginning of the conversation; the key may be further back.',
           'Recherche arrêtée avant le début de la conversation ; la clé est peut-être plus haut.');
-        else say('Key not found in your private conversations. Ask the author: SDC menu › Group identity trust › Distribute privately.',
+        else tell('Key not found in your private conversations. Ask the author: SDC menu › Group identity trust › Distribute privately.',
           'Clé introuvable dans tes conversations privées. Demande à l’auteur : menu SDC › Confiance d’identité du groupe › Distribuer en privé.');
       }
     } catch (error) {
       console.error('[SDC][GROUP-RECOVERY][v70.26.13] recovery stopped: ' + String(error?.message || error));
-      say('The key search stopped: ' + String(error?.message || error), 'La recherche de clé s’est arrêtée : ' + String(error?.message || error));
+      tell('The key search stopped: ' + String(error?.message || error), 'La recherche de clé s’est arrêtée : ' + String(error?.message || error));
     } finally { groupKeyRecoveryRunning = false; }
     return recovered > 0;
   }
@@ -44994,6 +45009,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       schedulePortableImportConvergence(channelId, 'channel-select');
       setTimeout(() => {
         PopupManager.Update();
+        if (typeof noteMissingGroupKey === 'function') noteMissingGroupKey(channelId);
       }, 0);
     }
     const nativeResult = Discord.original_dispatch.apply(this, arguments);
