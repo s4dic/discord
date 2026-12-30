@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.8.1
+// @version      1.7.8.2
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.15';
+    window.SdcRuntimeBuild = () => 'v70.26.16';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.15] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.16] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.73';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.74';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -44665,6 +44665,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   }
   const SDC_GROUP_KEY_RECOVERY_MAX_PAGES = 40;
   const SDC_GROUP_KEY_RECOVERY_PAGE_DELAY_MS = 300;
+  const SDC_GROUP_KEY_RECOVERY_MAX_DM_KEYS = 3;
+  const SDC_GROUP_KEY_RECOVERY_DM_KEY_WAIT_S = 45;
   const MissingGroupKeyNotices = new Set();
   let groupKeyRecoveryRunning = false;
   let missingGroupKeyOfferTimer = null;
@@ -44718,9 +44720,11 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const scopedBytes = Utils.GetV3EnvelopeScopedKeyId(envelope);
     const keyRef = [];
     const wrappingKey = await Utils.GetKeyByScopedId(Utils.BytesToBase64(scopedBytes), String(dmChannelId), keyRef);
-    if (!wrappingKey || Number(keyRef[0]?.t) !== 2) {
+    if (wrappingKey && Number(keyRef[0]?.t) !== 2) throw new Error('wrapped with a key that is not a conversation key');
+    if (!wrappingKey) {
       const error = new Error('the DM key that wrapped this share is not on this device');
       error.code = 'SDC_RECOVERY_NO_DM_KEY';
+      error.scopedKeyId = Utils.BytesToBase64(scopedBytes);
       throw error;
     }
     const clearText = Utils.Utf8BytesToString(
@@ -44761,7 +44765,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   }
   async function findArchivedGroupKeyShares(channelId, missing, peerId, dmChannelId, assertCurrent) {
     const found = new Map();
-    const stats = { noDmKey: 0, refused: 0, stoppedEarly: false };
+    const stats = { messages: 0, oldestAt: 0, shares: 0, otherKeys: 0, noDmKey: new Map(), refused: 0, reasons: new Set(), stoppedEarly: false };
     let before = '';
     for (let page = 0; ; page++) {
       if (page && page % SDC_GROUP_KEY_RECOVERY_MAX_PAGES === 0) {
@@ -44777,18 +44781,23 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       const rows = await readDiscordHistoryPage(dmChannelId, before);
       assertCurrent();
       if (!Array.isArray(rows) || !rows.length) break;
+      stats.messages += rows.length;
+      stats.oldestAt = Number(sdc3DiscordSnowflakeTimestampMs(rows[rows.length - 1].id) || 0);
       for (const row of rows) {
         let opened = null;
+        const control = CONFIG.patterns.systemMessage.exec(String(row?.content || ''));
+        if (control && getSystemMessageProperty('type', control[1]) === 'KEY SHARE') stats.shares++;
         try { opened = await openArchivedGroupKeyShare(row, dmChannelId, peerId); }
         catch (error) {
-          if (error?.code === 'SDC_RECOVERY_NO_DM_KEY') stats.noDmKey++;
-          else stats.refused++;
+          if (error?.code === 'SDC_RECOVERY_NO_DM_KEY')
+            stats.noDmKey.set(error.scopedKeyId, (stats.noDmKey.get(error.scopedKeyId) || 0) + 1);
+          else { stats.refused++; stats.reasons.add(String(error?.message || error)); }
           console.warn('[SDC][GROUP-RECOVERY][v70.26.13] archived KEY SHARE not usable: ' + String(error?.message || error));
         }
         assertCurrent();
         if (!opened) continue;
         const scoped = Utils.BytesToBase64(await Utils.GetV3ScopedKeyId(await Utils.AesImportKey(opened.keyBytes), String(channelId)));
-        if (!missing.has(scoped)) { opened.keyBytes.fill(0); continue; }
+        if (!missing.has(scoped)) { stats.otherKeys++; opened.keyBytes.fill(0); continue; }
         if (!found.has(scoped)) found.set(scoped, []);
         found.get(scoped).push(opened);
       }
@@ -44798,6 +44807,42 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       before = String(rows[rows.length - 1].id);
     }
     return { found, stats };
+  }
+  async function requestArchivedDmKeys(dmChannelId, name, noDmKey, assertCurrent) {
+    const wanted = Array.from(noDmKey.keys()).slice(0, SDC_GROUP_KEY_RECOVERY_MAX_DM_KEYS);
+    const shares = Array.from(noDmKey.values()).reduce((sum, count) => sum + count, 0);
+    const accepted = await PopupManager.NewPromise(SdcUiI18n.pick(
+      `${shares} key share(s) found in your conversation with ${name}, but locked with a key of that conversation this device does not have. Ask ${name}'s SDC for it? ${wanted.length} technical message(s) will be sent; ${name} has nothing to accept but must be online.`,
+      `${shares} partage(s) de clé trouvé(s) dans ta conversation avec ${name}, mais protégé(s) par une clé de cette conversation que cet appareil n’a pas. La demander au SDC de ${name} ? ${wanted.length} message(s) technique(s) seront envoyés ; ${name} n’a rien à accepter mais doit être en ligne.`), true);
+    assertCurrent();
+    if (!accepted) return 'declined';
+    const userIntent = createSdcControlUserIntent(dmChannelId, 'missing-group-key-recovery');
+    for (const scopedKeyId of wanted) {
+      if (!await requestDeviceKeySync(dmChannelId, scopedKeyId, userIntent)) throw new Error('the conversation key could not be requested');
+      assertCurrent();
+    }
+    SecureComposer.toast(SdcUiI18n.pick(`Waiting for ${name}'s SDC…`, `En attente du SDC de ${name}…`), 'success');
+    for (let second = 0; second < SDC_GROUP_KEY_RECOVERY_DM_KEY_WAIT_S; second++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assertCurrent();
+      const held = await Promise.all(wanted.map((id) => Utils.GetKeyByScopedId(id, dmChannelId, [])));
+      if (held.every(Boolean)) return 'received';
+      if (second === SDC_GROUP_KEY_RECOVERY_DM_KEY_WAIT_S - 1 && held.some(Boolean)) return 'received';
+    }
+    return 'waiting';
+  }
+  function describeGroupKeySearch(name, stats, request) {
+    const day = new Date(stats.oldestAt).toLocaleDateString();
+    const locked = Array.from(stats.noDmKey.values()).reduce((sum, count) => sum + count, 0);
+    const lines = [SdcUiI18n.pick(
+      `${name}: ${stats.messages} message(s) read${stats.oldestAt ? `, back to ${day}` : ''}; ${stats.shares} key share(s) seen, ${stats.otherKeys} for another key, ${locked} locked with an unknown conversation key, ${stats.refused} refused.`,
+      `${name} : ${stats.messages} message(s) lu(s)${stats.oldestAt ? `, jusqu’au ${day}` : ''} ; ${stats.shares} partage(s) de clé vu(s), dont ${stats.otherKeys} pour une autre clé, ${locked} sous une clé de conversation inconnue, ${stats.refused} refusé(s).`)];
+    if (stats.reasons.size) lines.push(Array.from(stats.reasons).slice(0, 3).join(' · '));
+    if (stats.stoppedEarly) lines.push(SdcUiI18n.pick('Search stopped before the beginning of the conversation; the key may be further back.',
+      'Recherche arrêtée avant le début de la conversation ; la clé est peut-être plus haut.'));
+    if (request === 'waiting') lines.push(SdcUiI18n.pick(`${name}'s SDC has not answered yet. When ${name} is online, search again: SDC menu › Recover a missing key.`,
+      `Le SDC de ${name} n’a pas encore répondu. Quand ${name} est en ligne, relance : menu SDC › Retrouver une clé manquante.`));
+    return lines.join('\n');
   }
   async function installRecoveredGroupKey(channelId, shares) {
     const ordered = shares.slice().sort((a, b) => a.at - b.at);
@@ -44869,16 +44914,16 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       const candidates = Array.from(new Set([...authors, ...(Array.isArray(channel.recipients) ? channel.recipients : []).map(String)]))
         .filter((id) => /^[0-9]{1,32}$/.test(id) && id !== ownId);
       const peers = candidates.filter((id) => getPeerIdentityTrustStatus(id) === IDENTITY_TRUST.VERIFIED && Discord.getDMFromUserId?.(id)).slice(0, 5);
-      const totals = { noDmKey: 0, refused: 0, stoppedEarly: false };
+      const report = [];
+      let waitingForContact = false;
       for (const peerId of peers) {
-        if (!missing.size) break;
-        const { found, stats } = await findArchivedGroupKeyShares(channelId, missing, peerId, String(Discord.getDMFromUserId(peerId)), assertCurrent);
-        totals.noDmKey += stats.noDmKey; totals.refused += stats.refused; totals.stoppedEarly ||= stats.stoppedEarly;
+       const name = safeDiscordPeerPresentationLabel(Discord.getUser(peerId), peerId), dmChannelId = String(Discord.getDMFromUserId(peerId));
+       for (let request = null; missing.size;) {
+        const { found, stats } = await findArchivedGroupKeyShares(channelId, missing, peerId, dmChannelId, assertCurrent);
         for (const [scopedId, shares] of found) {
           const { count } = missing.get(scopedId);
           missing.delete(scopedId);
           try {
-            const name = safeDiscordPeerPresentationLabel(Discord.getUser(peerId), peerId);
             const descriptor = Utils.FormatDescriptor(shares[0].descriptor);
             const accepted = await PopupManager.NewPromise(SdcUiI18n.pick(
               `Key "${descriptor}" found in your conversation with ${name} (signed, identity verified). Save it to read ${count} message(s)?`,
@@ -44893,16 +44938,29 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             await offerRecoveredGroupKey(channelId, keyHash, descriptor, assertCurrent);
           } finally { for (const share of shares) share.keyBytes.fill(0); }
         }
+        if (missing.size && stats.noDmKey.size && !request) {
+          request = await requestArchivedDmKeys(dmChannelId, name, stats.noDmKey, assertCurrent);
+          if (request === 'received') continue;
+        }
+        waitingForContact ||= request === 'waiting';
+        if (missing.size) report.push(describeGroupKeySearch(name, stats, request));
+        break;
+       }
       }
       if (missing.size && !peers.length) tell(
         'No search possible: verify the identity of the author of these messages, with a private conversation, then try again.',
         'Recherche impossible : vérifie l’identité de l’auteur de ces messages, avec une conversation privée, puis recommence.');
       else if (missing.size) {
-        console.warn(`[SDC][GROUP-RECOVERY][v70.26.13] ${missing.size} key(s) not found; shares under an unknown DM key: ${totals.noDmKey}, refused: ${totals.refused}`);
-        if (totals.stoppedEarly) tell('Search stopped before the beginning of the conversation; the key may be further back.',
-          'Recherche arrêtée avant le début de la conversation ; la clé est peut-être plus haut.');
-        else tell('Key not found in your private conversations. Ask the author: SDC menu › Group identity trust › Distribute privately.',
-          'Clé introuvable dans tes conversations privées. Demande à l’auteur : menu SDC › Confiance d’identité du groupe › Distribuer en privé.');
+        const skipped = authors.filter((id, index) => id !== ownId && !peers.includes(id) && authors.indexOf(id) === index)
+          .map((id) => safeDiscordPeerPresentationLabel(Discord.getUser(id), id));
+        if (skipped.length) report.push(SdcUiI18n.pick(
+          `Not searched: ${skipped.join(', ')} (identity not verified on this device, or no private conversation).`,
+          `Non cherché : ${skipped.join(', ')} (identité non vérifiée sur cet appareil, ou pas de conversation privée).`));
+        if (!waitingForContact) report.push(SdcUiI18n.pick(
+          'Otherwise the author can give the key again: SDC menu › Group identity trust › Distribute privately.',
+          'Sinon, l’auteur peut redonner la clé : menu SDC › Confiance d’identité du groupe › Distribuer en privé.'));
+        console.warn(`[SDC][GROUP-RECOVERY][v70.26.16] ${missing.size} key(s) not found\n${report.join('\n')}`);
+        tell(`Key not found.\n${report.join('\n')}`, `Clé introuvable.\n${report.join('\n')}`);
       }
     } catch (error) {
       console.error('[SDC][GROUP-RECOVERY][v70.26.13] recovery stopped: ' + String(error?.message || error));
