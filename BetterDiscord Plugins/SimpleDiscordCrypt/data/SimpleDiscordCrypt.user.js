@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.7.9
+// @version      1.7.8.0
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.9';
+    window.SdcRuntimeBuild = () => 'v70.26.14';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.9] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.14] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.67';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.72';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -1053,6 +1053,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       ['Start Key Exchange', 'Démarrer l’échange de clés'],
       ['Re-authorize key exchange', 'Réautoriser l’échange de clés'],
       ['Create Group Key', 'Créer une clé de groupe'],
+      ['Recover a missing key', 'Retrouver une clé manquante'],
       ['Chat Control protection (global)', 'Protection Chat Control (globale)'],
       ['Encryption information', 'Informations sur le chiffrement'],
       ['🔐 Encryption information', '🔐 Informations sur le chiffrement'],
@@ -1873,6 +1874,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     <div class="SDC_GROUPMENU">
         <a class="SDC_NEWKEY">Create Group Key</a>
         <a class="SDC_GROUPTRUST">Group identity trust: ⚪ UNKNOWN</a>
+        <a class="SDC_RECOVERKEY">Recover a missing key</a>
     </div>
     <div>
         <div class="SDC_CHATCONTROL_ROW">
@@ -2320,6 +2322,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       Utils.AttachEventToClass(menu, 'SDC_GROUPTRUST', 'mousedown', () => {
         menu.style.visibility = 'hidden';
         groupTrust();
+      });
+      Utils.AttachEventToClass(menu, 'SDC_RECOVERKEY', 'mousedown', () => {
+        menu.style.visibility = 'hidden';
+        recoverMissingGroupKeys();
       });
       Utils.AttachEventToClass(menu, 'SDC_KEYSHARE', 'mousedown', () =>
         keyShare()
@@ -11357,7 +11363,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           };
           const originalEnqueue = enqueueFunc;
           enqueueTarget[funcName] = function () {
-            return Reflect.apply(detourFunction, this, arguments);
+            const run = (args) => Reflect.apply(detourFunction, this, args);
+            return Discord.queueNativeSend ? Discord.queueNativeSend(arguments, run) : run(arguments);
           };
         }
       }
@@ -17428,6 +17435,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           keywaitingMessages[networkKeyIdBase64] = waitingMessages = [];
         waitingMessages.push([Object.assign({}, message), payload, message]);
         message.content = unknownKeyMessage;
+        if (typeof noteMissingGroupKey === 'function') noteMissingGroupKey(channelId, networkKeyIdBase64);
         message.embeds = [];
         message.attachments = [];
         return false;
@@ -22858,6 +22866,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   const SDC_GROUP_SENDER_RATCHET_MARKER_END = ':\u2063';
   const SDC_GROUP_SENDER_RATCHET_MAX_PARTICIPANT_DEVICES = 8;
   const SDC_GROUP_SENDER_RATCHET_MAX_SKIP = 64;
+  const SDC_GROUP_SENDER_RATCHET_RECOVERED_SKIP = 2048;
+  function groupSenderRatchetSkipLimit(chain) {
+    return chain?.recovered === true ? SDC_GROUP_SENDER_RATCHET_RECOVERED_SKIP : SDC_GROUP_SENDER_RATCHET_MAX_SKIP;
+  }
   const SDC_GROUP_SENDER_RATCHET_HISTORY_KEYS = 2048;
   const SDC_GROUP_SENDER_RATCHET_RETIRED_EPOCHS = 2;
   const SDC_GROUP_SENDER_RATCHET_HISTORY_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -23145,7 +23157,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const skippedRows = Object.entries(chain.skipped)
       .filter(([n, entry]) => /^\d+$/.test(n) && entry && /^[A-Za-z0-9_-]{43}$/.test(String(entry.mk || '')) && now - Number(entry.at || 0) <= SDC_GROUP_SENDER_RATCHET_HISTORY_TTL_MS)
       .sort((a, b) => Number(b[1]?.at || 0) - Number(a[1]?.at || 0))
-      .slice(0, SDC_GROUP_SENDER_RATCHET_MAX_SKIP);
+      .slice(0, groupSenderRatchetSkipLimit(chain));
     chain.skipped = Object.fromEntries(skippedRows);
   }
   async function activateGroupSenderRatchetFromShare(keyHash, share, source = 'authenticated-private-share', activationContext = null) {
@@ -23173,6 +23185,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }
       return existing;
     }
+    if (existing && Number(existing.generation) === Number(share.g) && Number(share.e) < Number(existing.epoch)) return existing;
     const root = Utils.Base64urlToBytes(String(share.r));
     if (root.byteLength !== 32) throw new Error('GROUP sender-ratchet bootstrap root length is invalid');
     const chains = {};
@@ -23741,7 +23754,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         if (ck.byteLength !== 32 || !Number.isSafeInteger(startN) || startN < 0) { try { ck.fill(0); } catch (_) {}; continue; }
         const skipped = [];
         try {
-          for (let offset = 0; offset <= SDC_GROUP_SENDER_RATCHET_MAX_SKIP; offset++) {
+          for (let offset = 0; offset <= groupSenderRatchetSkipLimit(chain); offset++) {
             const n = startN + offset;
             const step = await groupSenderRatchetStep(ck, keyHash, epochMeta.generation, epochMeta.epoch, authorId, chain.d, n);
             const nextForLoop = step.nextCk.slice();
@@ -23756,7 +23769,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
                 pruneGroupSenderRatchetHistoryMap(chain);
               });
               if (opened != null) return opened;
-              if (offset < SDC_GROUP_SENDER_RATCHET_MAX_SKIP)
+              if (offset < groupSenderRatchetSkipLimit(chain))
                 skipped.push({ n, mk: Utils.BytesToBase64url(step.mk) });
             } finally {
               try { step.mk.fill(0); } catch (_) {}; try { step.nextCk.fill(0); } catch (_) {};
@@ -38475,14 +38488,18 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         }
         recipientSet = resolveRatchetV4ActiveDeviceRecipientSet(channelId, peerId, false);
         try {
-          if (typeof SecureComposer !== 'undefined' && typeof SdcUiI18n !== 'undefined')
+          if (!/-background$/.test(String(reason || '')) && typeof SecureComposer !== 'undefined' && typeof SdcUiI18n !== 'undefined')
             SecureComposer.toast(SdcUiI18n.pick(
               'No secure session with this contact yet. If this device is new for them, one of you must start the identity verification again (question + secret): it also approves this device.',
               'Pas encore de session sécurisée avec ce contact. Si cet appareil est nouveau pour lui, l\'un de vous doit relancer la vérification d\'identité (question + secret) : elle valide aussi cet appareil.'), 'error');
         } catch (_) {}
-        throw new Error(
+        const timeout = new Error(
           `Timed out waiting for complete SDC4 active-device coverage; missing ${recipientSet.missingLiveDeviceIds.join(',') || 'unknown'} (if this device is new for the contact, verify identities again)`
         );
+        timeout.code = 'SDC4_COVERAGE_TIMEOUT';
+        timeout.missingLiveDeviceIds = recipientSet.missingLiveDeviceIds.slice();
+        timeout.liveSessionCount = recipientSet.states.length;
+        throw timeout;
       }
       let live = findLiveRatchetTextSessions(channelId, peerId);
       if (live.length > 0) {
@@ -38629,6 +38646,23 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }, 350);
     return true;
   }
+  const SdcSilentContactNotified = new Set();
+  function reportAutomaticRatchetV4Failure(channelId, reason, error) {
+    const text = String(error?.message || error);
+    if (error?.code !== 'SDC4_COVERAGE_TIMEOUT' || !/-background$/.test(String(reason || ''))) {
+      console.warn(`[SDC][RATCHET][v70.26.10] automatic SDC4 recovery deferred (${reason}): ${text}`, { channelId, reason, error: text });
+      return;
+    }
+    const missing = error.missingLiveDeviceIds || [];
+    console.info(`[SDC][RATCHET][v70.26.10] message sent; no direct session yet with ${missing.length} device(s) of this contact (probably switched off): ${missing.join(', ')}`, { channelId, reason });
+    if (error.liveSessionCount || SdcSilentContactNotified.has(channelId)) return;
+    SdcSilentContactNotified.add(channelId);
+    try {
+      SecureComposer.toast(SdcUiI18n.pick(
+        'Your message was sent. This contact\'s devices are not answering: they are probably offline. Only if they cannot read you, start the identity verification again.',
+        'Ton message est bien parti. Les appareils de ce contact ne répondent pas : ils sont sans doute hors ligne. Seulement s\'il n\'arrive pas à te lire, relancez la vérification d\'identité.'), 'info');
+    } catch (_) {}
+  }
   function scheduleAutomaticRatchetV4(channelId, reason = 'channel-selected', userIntent = null) {
     if (pqRatchetPassiveNavigationReason(reason)) {
       console.debug('[SDC][PRIVACY][v70.10.12] passive SDC4 recovery suppressed', {
@@ -38662,11 +38696,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         }
         try { await maybeSchedulePqRatchetSessionUpgrade(channelId, ratchetPeerAccountId(channelId), `sdc4-live:${reason}`, 120, false); } catch (_) {}
       }).catch((error) => {
-        console.warn('[SDC][RATCHET][v67.1.110] automatic SDC4 recovery deferred', {
-          channelId,
-          reason,
-          error: String(error?.message || error),
-        });
+        reportAutomaticRatchetV4Failure(channelId, reason, error);
       });
     }, 250);
   }
@@ -44633,6 +44663,259 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     return true;
   }
+  const SDC_GROUP_KEY_RECOVERY_MAX_PAGES = 40;
+  const SDC_GROUP_KEY_RECOVERY_PAGE_DELAY_MS = 300;
+  const MissingGroupKeyNotices = new Set();
+  let groupKeyRecoveryRunning = false;
+  function noteMissingGroupKey(channelId, scopedKeyId) {
+    const channel = Discord.getChannel(String(channelId || ''));
+    if (!channel || channel.type === 1 || DuressRuntime.active || String(Cache.channelId || '') !== String(channelId)) return;
+    const id = `${channelId}|${scopedKeyId}`;
+    if (MissingGroupKeyNotices.has(id)) return;
+    MissingGroupKeyNotices.add(id);
+    SecureComposer.toast(SdcUiI18n.pick(
+      'This device does not have the GROUP key of some messages here. SDC menu › Recover a missing key.',
+      'Cet appareil n’a pas la clé de groupe de certains messages ici. Menu SDC › Retrouver une clé manquante.'), 'error');
+  }
+  function missingGroupKeyRows(channelId) {
+    const rows = new Map();
+    for (const [scopedId, waiting] of Object.entries(keywaitingMessages)) {
+      const mine = waiting.filter(([message]) => String(message?.channel_id || '') === String(channelId));
+      if (!mine.length) continue;
+      const times = mine.map(([message]) => Number(sdc3DiscordSnowflakeTimestampMs(message?.id) || 0)).filter((at) => at > 0);
+      rows.set(scopedId, {
+        count: new Set(mine.map(([message]) => String(message.id))).size,
+        oldestAt: times.length ? Math.min(...times) : 0,
+        authors: new Set(mine.map(([message]) => String(message?.author?.id || ''))),
+      });
+    }
+    return rows;
+  }
+  async function openArchivedGroupKeyShare(row, dmChannelId, peerId) {
+    const match = CONFIG.patterns.systemMessage.exec(String(row?.content || ''));
+    if (!match || getSystemMessageProperty('type', match[1]) !== 'KEY SHARE' ||
+        getSystemMessageProperty('protocol', match[1]) !== '3') return null;
+    const ownId = String(Discord.getCurrentUser()?.id || '');
+    const senderId = String(row?.author?.id || '');
+    if (senderId !== ownId && senderId !== String(peerId)) return null;
+    const envelope = Utils.PayloadDecode(getSystemMessageProperty('payload', match[1]) || '');
+    if (!Utils.IsAesV3Envelope(envelope)) throw new Error('not an SDC3 envelope');
+    const scopedBytes = Utils.GetV3EnvelopeScopedKeyId(envelope);
+    const keyRef = [];
+    const wrappingKey = await Utils.GetKeyByScopedId(Utils.BytesToBase64(scopedBytes), String(dmChannelId), keyRef);
+    if (!wrappingKey || Number(keyRef[0]?.t) !== 2) {
+      const error = new Error('the DM key that wrapped this share is not on this device');
+      error.code = 'SDC_RECOVERY_NO_DM_KEY';
+      throw error;
+    }
+    const clearText = Utils.Utf8BytesToString(
+      await Utils.AesDecryptV3(wrappingKey, envelope, 'key-share', String(dmChannelId), senderId));
+    const share = JSON.parse(clearText);
+    if (clearText !== canonicalJson(share)) throw new Error('share is not canonical');
+    if (share?.protocol !== 3 || share?.type !== 'KEY_SHARE' ||
+        share?.context?.channelId !== String(dmChannelId) || share?.context?.senderId !== senderId ||
+        share?.context?.recipientId !== (senderId === ownId ? String(peerId) : ownId) ||
+        share?.context?.wrappingScopedKeyId !== Utils.BytesToBase64url(scopedBytes)) throw new Error('share context mismatch');
+    if (share.status !== 'OK' || share.key?.type !== 'GROUP') return null;
+    if (await verifyKeyShareSignature(share, senderId) !== 'signed') throw new Error('share is not signed');
+    const { descriptor, hidden, sharedChannels, groupFileFs, groupSenderRatchet } = share.key;
+    if (typeof descriptor !== 'string' || !descriptor || descriptor.length > 1024 || typeof hidden !== 'boolean' ||
+        !Array.isArray(sharedChannels) || sharedChannels.length > 20 || sharedChannels.some((id) => !/^[0-9]{1,32}$/.test(String(id))) ||
+        (groupFileFs != null && !isValidGroupFileFsShare(groupFileFs)) ||
+        (groupSenderRatchet != null && !isValidGroupSenderRatchetShare(groupSenderRatchet))) throw new Error('share content is invalid');
+    const keyBytes = Utils.Base64urlToBytes(share.key.bytes);
+    if (keyBytes.byteLength !== 32) throw new Error('shared key must be 256 bits');
+    return {
+      keyBytes, descriptor, hidden, sharedChannels: sharedChannels.map(String), groupFileFs, groupSenderRatchet, senderId,
+      peerId: String(peerId), messageId: String(row.id), at: Number(sdc3DiscordSnowflakeTimestampMs(row.id) || 0),
+      consumed: isConsumedKeyShare(await keyShareEnvelopeFingerprint(envelope)),
+    };
+  }
+  async function readDiscordHistoryPage(channelId, before) {
+    const token = discordAuthTokenForSilentDmResolution();
+    if (!token) throw new Error('Discord history is unavailable');
+    for (let attempt = 0; ; attempt++) {
+      const response = await pdDiscordApiFetch(`/channels/${channelId}/messages?limit=100${before ? `&before=${before}` : ''}`, {
+        method: 'GET', headers: { Authorization: token }, timeout: 10000,
+      });
+      if (response.ok) return await response.json();
+      if (response.status !== 429 || attempt >= 2) throw new Error(`Discord history failed (${response.status})`);
+      const wait = Number((await response.json().catch(() => null))?.retry_after || 2);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(15, Math.max(1, wait)) * 1000));
+    }
+  }
+  async function findArchivedGroupKeyShares(channelId, missing, peerId, dmChannelId, assertCurrent) {
+    const found = new Map();
+    const stats = { noDmKey: 0, refused: 0, stoppedEarly: false };
+    let before = '';
+    for (let page = 0; ; page++) {
+      if (page && page % SDC_GROUP_KEY_RECOVERY_MAX_PAGES === 0) {
+        const count = page * 100, name = safeDiscordPeerPresentationLabel(Discord.getUser(peerId), peerId);
+        const day = new Date(Number(sdc3DiscordSnowflakeTimestampMs(before) || 0)).toLocaleDateString();
+        const further = await PopupManager.NewPromise(SdcUiI18n.pick(
+          `${count} messages of your conversation with ${name} were read, back to ${day}. The search is not finished. Continue further back?`,
+          `${count} messages de ta conversation avec ${name} ont été lus, jusqu’au ${day}. La recherche n’est pas finie. Continuer plus loin ?`), true);
+        assertCurrent();
+        if (!further) { stats.stoppedEarly = true; break; }
+      }
+      if (page) await new Promise((resolve) => setTimeout(resolve, SDC_GROUP_KEY_RECOVERY_PAGE_DELAY_MS));
+      const rows = await readDiscordHistoryPage(dmChannelId, before);
+      assertCurrent();
+      if (!Array.isArray(rows) || !rows.length) break;
+      for (const row of rows) {
+        let opened = null;
+        try { opened = await openArchivedGroupKeyShare(row, dmChannelId, peerId); }
+        catch (error) {
+          if (error?.code === 'SDC_RECOVERY_NO_DM_KEY') stats.noDmKey++;
+          else stats.refused++;
+          console.warn('[SDC][GROUP-RECOVERY][v70.26.13] archived KEY SHARE not usable: ' + String(error?.message || error));
+        }
+        assertCurrent();
+        if (!opened) continue;
+        const scoped = Utils.BytesToBase64(await Utils.GetV3ScopedKeyId(await Utils.AesImportKey(opened.keyBytes), String(channelId)));
+        if (!missing.has(scoped)) { opened.keyBytes.fill(0); continue; }
+        if (!found.has(scoped)) found.set(scoped, []);
+        found.get(scoped).push(opened);
+      }
+      const complete = Array.from(missing).every(([id, info]) =>
+        (found.get(id) || []).some((share) => share.at > 0 && share.at <= info.oldestAt));
+      if (complete || rows.length < 100) break;
+      before = String(rows[rows.length - 1].id);
+    }
+    return { found, stats };
+  }
+  async function installRecoveredGroupKey(channelId, shares) {
+    const ordered = shares.slice().sort((a, b) => a.at - b.at);
+    const newest = ordered[ordered.length - 1];
+    const keyHash = await Utils.SaveKey(newest.keyBytes.slice(), 1, newest.descriptor, newest.hidden);
+    for (const share of ordered) {
+      recordGroupKeyHolder(keyHash, share.peerId, 'recovered-from-dm-history');
+      try {
+        if (share.groupFileFs != null) importGroupFileFsShare(keyHash, share.groupFileFs, share.senderId);
+        if (share.groupSenderRatchet != null) {
+          const ratchet = { ...share.groupSenderRatchet };
+          if (share.consumed && ratchet.k) ratchet.k = {};
+          const meta = await activateGroupSenderRatchetFromShare(keyHash, ratchet, `recovered-from-dm-history:${share.senderId}`,
+            { legacyCutoffAt: share.at });
+          if (Number(meta.epoch) === Number(ratchet.e)) for (const chain of Object.values(meta.chains)) chain.recovered = true;
+        }
+      } catch (error) {
+        console.warn('[SDC][GROUP-RECOVERY][v70.26.13] part of an archived share was not applied: ' + String(error?.message || error));
+      }
+    }
+    const lifecycle = getGroupLifecycleMeta(keyHash);
+    if (!lifecycle?.channelId && !lifecycle?.channelIds?.length) annotateGroupLifecycle(keyHash, {
+      ...(lifecycle || {}), channelId: String(channelId), channelIds: newest.sharedChannels,
+      source: 'recovered-from-dm-history', state: 'ACTIVE_RECEIVED', receivedAt: Date.now(), receivedFrom: newest.senderId,
+    });
+    Utils.dbChanged = true;
+    await Utils.SaveDb();
+    return keyHash;
+  }
+  async function decryptRecoveredGroupMessages(scopedId) {
+    const waiting = keywaitingMessages[scopedId] || [];
+    delete keywaitingMessages[scopedId];
+    const readable = new Set();
+    const order = (entry) => String(entry[0]?.id || '').padStart(32, '0');
+    waiting.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+    for (const [message, payload, originalRef] of waiting) {
+      try {
+        if (await decryptMessage(Object.assign(originalRef, message), payload) !== false) readable.add(String(message.id));
+        Utils.UpdateMessageContent(originalRef);
+      } catch (error) {
+        console.warn('[SDC][GROUP-RECOVERY][v70.26.13] message still unreadable: ' + String(error?.message || error));
+      }
+    }
+    return readable.size;
+  }
+  async function recoverMissingGroupKeys() {
+    const say = (en, fr, kind = 'error') => SecureComposer.toast(SdcUiI18n.pick(en, fr), kind);
+    const channelId = String(Cache.channelId || '');
+    const channel = Discord.getChannel(channelId);
+    if (!channel || channel.type === 1 || DuressRuntime.active || !DataBase || DataBase.isSecondary) return false;
+    if (groupKeyRecoveryRunning) { say('A search is already running.', 'Une recherche est déjà en cours.'); return false; }
+    const missing = missingGroupKeyRows(channelId);
+    if (!missing.size) {
+      say('No unreadable message is loaded here. Scroll up to it, then try again.',
+        'Aucun message illisible n’est chargé ici. Remonte jusqu’à lui, puis recommence.');
+      return false;
+    }
+    const database = DataBase, databaseKey = Cache.dbKey, ownId = String(Discord.getCurrentUser()?.id || '');
+    const assertCurrent = () => {
+      if (DataBase !== database || Cache.dbKey !== databaseKey || DuressRuntime.active || String(Discord.getCurrentUser()?.id || '') !== ownId)
+        throw new Error('SDC was locked or the account changed');
+    };
+    groupKeyRecoveryRunning = true;
+    let recovered = 0;
+    try {
+      say('Searching your private conversations for the missing key…', 'Recherche de la clé manquante dans tes conversations privées…', 'success');
+      const authors = Array.from(missing.values()).flatMap((info) => Array.from(info.authors));
+      const candidates = Array.from(new Set([...authors, ...(Array.isArray(channel.recipients) ? channel.recipients : []).map(String)]))
+        .filter((id) => /^[0-9]{1,32}$/.test(id) && id !== ownId);
+      const peers = candidates.filter((id) => getPeerIdentityTrustStatus(id) === IDENTITY_TRUST.VERIFIED && Discord.getDMFromUserId?.(id)).slice(0, 5);
+      const totals = { noDmKey: 0, refused: 0, stoppedEarly: false };
+      for (const peerId of peers) {
+        if (!missing.size) break;
+        const { found, stats } = await findArchivedGroupKeyShares(channelId, missing, peerId, String(Discord.getDMFromUserId(peerId)), assertCurrent);
+        totals.noDmKey += stats.noDmKey; totals.refused += stats.refused; totals.stoppedEarly ||= stats.stoppedEarly;
+        for (const [scopedId, shares] of found) {
+          const { count } = missing.get(scopedId);
+          missing.delete(scopedId);
+          try {
+            const name = safeDiscordPeerPresentationLabel(Discord.getUser(peerId), peerId);
+            const descriptor = Utils.FormatDescriptor(shares[0].descriptor);
+            const accepted = await PopupManager.NewPromise(SdcUiI18n.pick(
+              `Key "${descriptor}" found in your conversation with ${name} (signed, identity verified). Save it to read ${count} message(s)?`,
+              `Clé « ${descriptor} » trouvée dans ta conversation avec ${name} (signée, identité vérifiée). L’enregistrer pour lire ${count} message(s) ?`), true);
+            assertCurrent();
+            if (!accepted) continue;
+            const keyHash = await installRecoveredGroupKey(channelId, shares);
+            const readable = await decryptRecoveredGroupMessages(scopedId);
+            recovered++;
+            console.log(`[SDC][GROUP-RECOVERY][v70.26.13] GROUP key recovered; ${readable}/${count} waiting message(s) readable`);
+            say(`Key recovered: ${readable} of ${count} message(s) readable.`, `Clé retrouvée : ${readable} message(s) sur ${count} lisibles.`,
+              readable ? 'success' : 'error');
+            await offerRecoveredGroupKey(channelId, keyHash, descriptor, assertCurrent);
+          } finally { for (const share of shares) share.keyBytes.fill(0); }
+        }
+      }
+      if (missing.size && !peers.length) say(
+        'No search possible: verify the identity of the author of these messages, with a private conversation, then try again.',
+        'Recherche impossible : vérifie l’identité de l’auteur de ces messages, avec une conversation privée, puis recommence.');
+      else if (missing.size) {
+        console.warn(`[SDC][GROUP-RECOVERY][v70.26.13] ${missing.size} key(s) not found; shares under an unknown DM key: ${totals.noDmKey}, refused: ${totals.refused}`);
+        if (totals.stoppedEarly) say('Search stopped before the beginning of the conversation; the key may be further back.',
+          'Recherche arrêtée avant le début de la conversation ; la clé est peut-être plus haut.');
+        else say('Key not found in your private conversations. Ask the author: SDC menu › Group identity trust › Distribute privately.',
+          'Clé introuvable dans tes conversations privées. Demande à l’auteur : menu SDC › Confiance d’identité du groupe › Distribuer en privé.');
+      }
+    } catch (error) {
+      console.error('[SDC][GROUP-RECOVERY][v70.26.13] recovery stopped: ' + String(error?.message || error));
+      say('The key search stopped: ' + String(error?.message || error), 'La recherche de clé s’est arrêtée : ' + String(error?.message || error));
+    } finally { groupKeyRecoveryRunning = false; }
+    return recovered > 0;
+  }
+  async function offerRecoveredGroupKey(channelId, keyHash, descriptor, assertCurrent) {
+    const currentHash = String(DataBase.channels?.[channelId]?.k || '');
+    if (currentHash === keyHash) return;
+    if (groupKeyShareOlderGenerationReason(keyHash, knownGroupGeneration(keyHash), [channelId])) return;
+    const use = await PopupManager.NewPromise(SdcUiI18n.pick(
+      `Also use "${descriptor}" to write in this conversation? Your contacts then read you with the same key as theirs.`,
+      `Utiliser aussi « ${descriptor} » pour écrire dans cette conversation ? Tout le monde aura alors la même clé.`), true);
+    assertCurrent();
+    if (!use) return;
+    if (channelId === String(Cache.channelId || '')) await Utils.SetCurrentChannelKey(keyHash);
+    else Utils.SetChannelKey(channelId, keyHash);
+    MenuBar.Update();
+    SecureComposer.RefreshSoon(0);
+    const meta = getGroupSenderRatchetMeta(keyHash);
+    const deviceId = String((await ensureLocalDeviceIdentity()).deviceId);
+    if (meta && (!groupSenderRatchetMembershipStatus(keyHash).current ||
+        !meta.ownSigningKeys?.[`${String(Discord.getCurrentUser()?.id || '')}:${deviceId}`]))
+      SecureComposer.toast(SdcUiI18n.pick(
+        'Before writing here: SDC menu › Group identity trust › Distribute privately (this device is not in the last distribution).',
+        'Avant d’écrire ici : menu SDC › Confiance d’identité du groupe › Distribuer en privé (cet appareil n’est pas dans la dernière distribution).'), 'error');
+  }
   const SdcSystemControlQueues = new Map();
   const SdcSystemControlQueueStats = { queued: 0, completed: 0, failed: 0, maxDepth: 0, perChannelDepth: new Map() };
   function enqueueSdcSystemControl(message, sysmsg) {
@@ -46252,6 +46535,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   let busy = false;
   let composing = false;
   let draftTimer = null;
+  let draftSequence = 0;
   let initialized = false;
   let initializationAttempted = false;
   let nativeEditMode = false;
@@ -47407,7 +47691,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       generation: Number(grant.generation), epoch: Number(grant.epoch), n: Number(grant.n), deviceId: String(grant.deviceId || ''),
     };
     try {
-      const applicationText = groupFileFsEnvelope ? String(groupFileFsEnvelope) + String(text || '') : String(text || '');
+      const applicationText = currentGroupFileFsEnvelope() + String(text || '');
       const ratchetPlaintext = '\u2063SDCGSR1:' + metadata.generation.toString(36) + '.' + metadata.epoch.toString(36) + '.' + metadata.n.toString(36) + '.' + metadata.deviceId + ':\u2063' + applicationText;
       let plain = encoder.encode(ratchetPlaintext).buffer;
       plain = await tryCompress(plain);
@@ -47423,7 +47707,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       pendingGroupSenderRatchetSend = null;
       return {
         transport, klipyUrls, plainLength: String(text || '').length,
-        groupFileFsEnvelope: String(groupFileFsEnvelope || ''),
+        groupFileFsEnvelope: currentGroupFileFsEnvelope(),
         groupSenderRatchet: { generation: metadata.generation, epoch: metadata.epoch, n: metadata.n, deviceId: metadata.deviceId },
       };
     } finally { try { domainKey.fill(0); } catch (_) {} }
@@ -47440,8 +47724,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       );
     }
 
-    const applicationText = textCryptoProtocol === 3 && groupFileFsEnvelope
-      ? String(groupFileFsEnvelope) + String(text || '')
+    const applicationText = textCryptoProtocol === 3
+      ? currentGroupFileFsEnvelope() + String(text || '')
       : String(text || '');
     let messageBytes;
 
@@ -47481,7 +47765,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       transport: transport,
       klipyUrls: klipyUrls,
       plainLength: text.length,
-      groupFileFsEnvelope: textCryptoProtocol === 3 ? String(groupFileFsEnvelope || '') : ''
+      groupFileFsEnvelope: textCryptoProtocol === 3 ? currentGroupFileFsEnvelope() : ''
     };
   }
 
@@ -47913,12 +48197,230 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     });
   }
 
+  // v70.26.11: Enter hands the text to a queue that lives only in this frame.
+  // The input is free at once; messages leave one by one, in order, each as a
+  // full send of its own. A failure stops the queue and keeps every text.
+  // An edit is never queued: it acts on Discord's inline editor.
+  const OUTBOX_LIMIT = 20;
+  let outbox = [];
+  let outboxCurrent = null;
+  let outboxFailed = false;
+  let editSendWaiting = false;
+
+  function outboxTexts() {
+    return (outboxCurrent ? [outboxCurrent] : []).concat(outbox).map((item) => item.plaintext);
+  }
+
+  function notifyOutboxState() {
+    sendParent('sdc-secure-outbox-state', {
+      count: outbox.length + (outboxCurrent ? 1 : 0),
+      current: outboxCurrent ? outboxCurrent.id : '',
+      failed: outboxFailed
+    });
+  }
+
+  function clearSecureInputText() {
+    input.value = '';
+    mentionAliases = [];
+    mentionDisplayLastValue = '';
+    mentionState = null;
+    notifySecureFormattingSelection();
+    sendParent('sdc-secure-mention-suggestions', { suggestions: [] });
+    clearTimeout(draftTimer);
+    syncInputHeight();
+  }
+
+  function submitSecureInput() {
+    let rawPlaintext = canonicalizeMentionAliases(input.value);
+    if (nativeEditMode) {
+      if (busy || outboxCurrent) {
+        editSendWaiting = !!outboxCurrent;
+        return;
+      }
+      const sanitized = sanitizeSecureEditDraft(rawPlaintext);
+      if (sanitized !== rawPlaintext) {
+        rawPlaintext = sanitized;
+        input.value = sanitized;
+        syncInputHeight();
+        emitDraftSoon();
+      }
+      clearTimeout(draftTimer);
+      sendParent('sdc-secure-outbox-start', { itemId: '' });
+      beginSend(normalizeSecureEmojiShortcuts(rawPlaintext));
+      return;
+    }
+
+    const plaintext = normalizeSecureEmojiShortcuts(rawPlaintext);
+    const waiting = outboxTexts();
+    // Everything that waits must still fit in the input if it comes back.
+    if (waiting.length >= OUTBOX_LIMIT || (waiting.length &&
+        countCharacters(waiting.concat(plaintext).join('\n')) > SECURE_INPUT_LIMIT)) return;
+    const item = { id: bytesToBase64url(randomBytes(12)), plaintext, admitted: false, direct: false, groupEnvelope: '' };
+    outbox.push(item);
+    outboxFailed = false;
+    clearSecureInputText();
+    // The parent answers with what the message was attached to when Enter was
+    // pressed (reply, files), so a later click cannot change it.
+    sendParent('sdc-secure-outbox-add', { itemId: item.id, plainLength: countCharacters(plaintext) });
+    notifyOutboxState();
+    emitDraftNow().catch(() => {});
+    pumpOutbox();
+  }
+
+  function pumpOutbox() {
+    if (busy || outboxCurrent || outboxFailed || !outbox.length || !outbox[0].admitted) return;
+    outboxCurrent = outbox.shift();
+    sendParent('sdc-secure-outbox-start', { itemId: outboxCurrent.id });
+    notifyOutboxState();
+    emitDraftNow().catch(() => {});
+    beginSend(outboxCurrent.plaintext);
+  }
+
+  function settleOutbox(sent) {
+    const item = outboxCurrent;
+    outboxCurrent = null;
+    busy = false;
+    try { pendingSdc4Send?.offlineApplicationBytes?.fill?.(0); } catch (_) {}
+    pendingSdc4Send = null;
+    if (!sent) {
+      outbox.unshift(item);
+      outboxFailed = true;
+    }
+    notifyOutboxState();
+    emitDraftNow().catch(() => {});
+    if (editSendWaiting && nativeEditMode) {
+      editSendWaiting = false;
+      submitSecureInput();
+      return;
+    }
+    editSendWaiting = false;
+    pumpOutbox();
+  }
+
+  function restoreOutboxToInput() {
+    if (outboxCurrent || !outbox.length || nativeEditMode) return;
+    const text = outboxTexts().concat(input.value === '' ? [] : [canonicalizeMentionAliases(input.value)]).join('\n');
+    if (countCharacters(text) > SECURE_INPUT_LIMIT) return;
+    outbox = [];
+    outboxFailed = false;
+    input.value = text;
+    input.selectionStart = input.selectionEnd = text.length;
+    mentionAliases = [];
+    mentionDisplayLastValue = text;
+    requestCanonicalMentionResolutions();
+    syncInputHeight();
+    notifyOutboxState();
+    emitDraftNow().catch(() => {});
+    input.focus();
+  }
+
+  function currentGroupFileFsEnvelope() {
+    return outboxCurrent && outboxCurrent.direct ? outboxCurrent.groupEnvelope : String(groupFileFsEnvelope || '');
+  }
+
+  function beginSend(plaintext) {
+    busy = true;
+    let sendPromise;
+    if (textCryptoProtocol === 5) {
+      // v68.6.11: keep the stronger Secure Input boundary. The parent derives
+      // only the SDCD1 per-device AES key once and transfers that key into this
+      // opaque sandbox. Plaintext is AES-GCM encrypted HERE; the parent gets
+      // only ciphertext + non-secret metadata needed for the root signature.
+      sendPromise = Promise.resolve().then(async () => {
+        if (!pdDecoyMessageKey || pdDecoyMessageKey.byteLength !== 32)
+          throw new Error('SDCD1 Secure Input key is unavailable');
+        const messageId = bytesToBase64url(randomBytes(12));
+        const generatedAt = Date.now();
+        const pairContext = {
+          protocol: 'SDC-PD-DECOY-V1',
+          version: 1,
+          ownerAccountId: pdDecoyOwnerId,
+          peerAccountId: pdDecoyPeerId,
+          channelId: String(channelId),
+          peerDeviceId: pdDecoyDeviceId,
+          kdf: 'ECDH-P521+HKDF-SHA256',
+        };
+        const aad = encoder.encode(frameCanonicalJson(Object.assign({}, pairContext, {
+          direction: 'PEER_TO_OWNER',
+          messageId,
+          generatedAt,
+        })));
+        const nonce = randomBytes(12);
+        const body = await sandboxAes256GcmEncrypt(pdDecoyMessageKey, nonce, encoder.encode(plaintext), aad);
+        const packed = concatBuffers([nonce, body]);
+        const buffer = packed.buffer;
+        sendParent('sdc-secure-send-decoy-ciphertext', {
+          messageId,
+          generatedAt,
+          ciphertext: buffer,
+          plainLength: countCharacters(plaintext),
+        }, [buffer]);
+      });
+    } else if (
+      countCharacters(plaintext) >=
+      SECURE_INPUT_LIMIT
+    ) {
+      sendPromise = encryptLongTextFile(
+        plaintext
+      ).then((result) => {
+        const transfer = [];
+        if (result.fileCiphertext) transfer.push(result.fileCiphertext);
+        if (result.fileKey) transfer.push(result.fileKey);
+        sendParent(
+          'sdc-secure-send-file-ciphertext',
+          result,
+          transfer
+        );
+      });
+    } else if (textCryptoProtocol === 4) {
+      sendPromise = Promise.resolve().then(() => {
+        return requestSdc4MessageEncryption(plaintext);
+      });
+    } else if (textCryptoProtocol === 3 && groupSenderRatchetEnabled) {
+      sendPromise = Promise.resolve().then(() => {
+        const requestId = bytesToBase64url(randomBytes(12));
+        pendingGroupSenderRatchetSend = { requestId, plaintext };
+        sendParent('sdc-secure-group-sender-ratchet-request', {
+          requestId, plainLength: countCharacters(plaintext), groupFileFsEnvelope: currentGroupFileFsEnvelope()
+        });
+      });
+    } else {
+      sendPromise = encryptMessage(plaintext).then((result) => {
+        sendParent('sdc-secure-send-ciphertext', result);
+      });
+    }
+
+    sendPromise
+      .catch((error) => {
+        busy = false;
+
+        sendParent(
+          'sdc-secure-frame-error',
+          {
+            operation: 'send',
+            message:
+              error &&
+              error.message
+                ? error.message
+                : String(error)
+          }
+        );
+      });
+  }
+
   async function emitDraftNow() {
     if (!initialized) return;
 
-    const text = canonicalizeMentionAliases(input.value);
+    // v70.26.11: the draft also covers the messages that wait. The one being
+    // sent is a separate ciphertext: the parent drops it alone once it left.
+    // v70.26.12: the waiting ones too, they may go on without this input.
+    // The text of an edit is not a draft of a new message.
+    const sequence = ++draftSequence;
+    const sending = outboxCurrent;
+    const waiting = outbox.map((item) => item.plaintext).join('\n');
+    const text = nativeEditMode || input.value === '' ? '' : canonicalizeMentionAliases(input.value);
 
-    if (text === '') {
+    if (text === '' && !sending && !outbox.length) {
       sendParent(
         'sdc-secure-draft-ciphertext',
         {
@@ -47928,16 +48430,21 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return;
     }
 
-    const encrypted =
-      await encryptDraft(text);
+    const encrypted = text === '' ? null : await encryptDraft(text);
+    const sendingEncrypted = sending ? await encryptDraft(sending.plaintext) : null;
+    const waitingEncrypted = waiting === '' ? null : await encryptDraft(waiting);
+    if (sequence !== draftSequence) return;
 
     sendParent(
       'sdc-secure-draft-ciphertext',
       {
-        empty: false,
-        ciphertext: encrypted.buffer
+        empty: !encrypted,
+        ciphertext: encrypted ? encrypted.buffer : null,
+        sendingItemId: sending ? sending.id : '',
+        sendingCiphertext: sendingEncrypted ? sendingEncrypted.buffer : null,
+        waitingCiphertext: waitingEncrypted ? waitingEncrypted.buffer : null
       },
-      [encrypted.buffer]
+      [encrypted, sendingEncrypted, waitingEncrypted].filter(Boolean).map((bytes) => bytes.buffer)
     );
   }
 
@@ -48516,128 +49023,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         event.preventDefault();
         event.stopPropagation();
 
-        if (!initialized || busy) return;
-
-        busy = true;
-        clearTimeout(draftTimer);
-
-        let rawPlaintext =
-          canonicalizeMentionAliases(input.value);
-
-        if (
-          nativeEditMode
-        ) {
-          const sanitized =
-            sanitizeSecureEditDraft(
-              rawPlaintext
-            );
-
-          if (
-            sanitized !==
-              rawPlaintext
-          ) {
-            rawPlaintext =
-              sanitized;
-
-            input.value =
-              sanitized;
-
-            syncInputHeight();
-            emitDraftSoon();
-          }
-        }
-
-        const plaintext =
-          normalizeSecureEmojiShortcuts(
-            rawPlaintext
-          );
-
-        let sendPromise;
-        if (textCryptoProtocol === 5) {
-          // v68.6.11: keep the stronger Secure Input boundary. The parent derives
-          // only the SDCD1 per-device AES key once and transfers that key into this
-          // opaque sandbox. Plaintext is AES-GCM encrypted HERE; the parent gets
-          // only ciphertext + non-secret metadata needed for the root signature.
-          sendPromise = Promise.resolve().then(async () => {
-            if (!pdDecoyMessageKey || pdDecoyMessageKey.byteLength !== 32)
-              throw new Error('SDCD1 Secure Input key is unavailable');
-            const messageId = bytesToBase64url(randomBytes(12));
-            const generatedAt = Date.now();
-            const pairContext = {
-              protocol: 'SDC-PD-DECOY-V1',
-              version: 1,
-              ownerAccountId: pdDecoyOwnerId,
-              peerAccountId: pdDecoyPeerId,
-              channelId: String(channelId),
-              peerDeviceId: pdDecoyDeviceId,
-              kdf: 'ECDH-P521+HKDF-SHA256',
-            };
-            const aad = encoder.encode(frameCanonicalJson(Object.assign({}, pairContext, {
-              direction: 'PEER_TO_OWNER',
-              messageId,
-              generatedAt,
-            })));
-            const nonce = randomBytes(12);
-            const body = await sandboxAes256GcmEncrypt(pdDecoyMessageKey, nonce, encoder.encode(plaintext), aad);
-            const packed = concatBuffers([nonce, body]);
-            const buffer = packed.buffer;
-            sendParent('sdc-secure-send-decoy-ciphertext', {
-              messageId,
-              generatedAt,
-              ciphertext: buffer,
-              plainLength: countCharacters(plaintext),
-            }, [buffer]);
-          });
-        } else if (
-          countCharacters(plaintext) >=
-          SECURE_INPUT_LIMIT
-        ) {
-          sendPromise = encryptLongTextFile(
-            plaintext
-          ).then((result) => {
-            const transfer = [];
-            if (result.fileCiphertext) transfer.push(result.fileCiphertext);
-            if (result.fileKey) transfer.push(result.fileKey);
-            sendParent(
-              'sdc-secure-send-file-ciphertext',
-              result,
-              transfer
-            );
-          });
-        } else if (textCryptoProtocol === 4) {
-          sendPromise = Promise.resolve().then(() => {
-            return requestSdc4MessageEncryption(plaintext);
-          });
-        } else if (textCryptoProtocol === 3 && groupSenderRatchetEnabled) {
-          sendPromise = Promise.resolve().then(() => {
-            const requestId = bytesToBase64url(randomBytes(12));
-            pendingGroupSenderRatchetSend = { requestId, plaintext };
-            sendParent('sdc-secure-group-sender-ratchet-request', {
-              requestId, plainLength: countCharacters(plaintext), groupFileFsEnvelope: String(groupFileFsEnvelope || '')
-            });
-          });
-        } else {
-          sendPromise = encryptMessage(plaintext).then((result) => {
-            sendParent('sdc-secure-send-ciphertext', result);
-          });
-        }
-
-        sendPromise
-          .catch((error) => {
-            busy = false;
-
-            sendParent(
-              'sdc-secure-frame-error',
-              {
-                operation: 'send',
-                message:
-                  error &&
-                  error.message
-                    ? error.message
-                    : String(error)
-              }
-            );
-          });
+        if (initialized) submitSecureInput();
       }
     },
     true
@@ -48795,6 +49181,41 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         } finally {
           try { clear?.fill?.(0); } catch (_) {}
         }
+      } else if (data.command === 'outbox-admitted') {
+        const item = outbox.find((row) => row.id === data.itemId);
+        if (item) {
+          item.admitted = true;
+          item.direct = data.direct === true;
+          item.groupEnvelope = String(data.groupEnvelope || '');
+          pumpOutbox();
+        }
+      } else if (data.command === 'outbox-dropped') {
+        outbox = outbox.filter((row) => row.id !== data.itemId);
+        notifyOutboxState();
+        pumpOutbox();
+      } else if (data.command === 'outbox-retry') {
+        outboxFailed = false;
+        notifyOutboxState();
+        pumpOutbox();
+      } else if (data.command === 'outbox-background') {
+        // v70.26.12: the conversation was left; the waiting messages go on
+        // from here. An edit in progress ends with the conversation.
+        editSendWaiting = false;
+        if (nativeEditMode) {
+          nativeEditMode = false;
+          input.value = '';
+        }
+        clearTimeout(draftTimer);
+        emitDraftNow().catch(() => {});
+      } else if (data.command === 'outbox-restore') {
+        restoreOutboxToInput();
+      } else if (
+        (data.command === 'sent' || data.command === 'failed') &&
+        (outboxCurrent || data.itemId)
+      ) {
+        // Only the answer to the message being sent counts; a late answer to
+        // an earlier one, or to something else, must not touch the queue.
+        if (outboxCurrent && data.itemId === outboxCurrent.id) settleOutbox(data.command === 'sent');
       } else if (data.command === 'send-pending-decoy-as-file') {
         if (textCryptoProtocol !== 5) {
           busy = false;
@@ -48803,7 +49224,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             message: 'SDCD1 file fallback requested outside protocol 5',
           });
         } else {
-          const plaintext = normalizeSecureEmojiShortcuts(String(input.value || ''));
+          const plaintext = outboxCurrent ? outboxCurrent.plaintext : normalizeSecureEmojiShortcuts(String(input.value || ''));
           encryptPdDecoyLongTextFile(plaintext)
             .then((result) => {
               const transfer = result.fileCiphertext ? [result.fileCiphertext] : [];
@@ -48859,6 +49280,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         syncInputHeight();
         emitDraftNow().catch(() => {});
         input.focus();
+        pumpOutbox();
       } else if (
         data.command === 'failed'
       ) {
@@ -48866,6 +49288,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         try { pendingSdc4Send?.offlineApplicationBytes?.fill?.(0); } catch (_) {}
         pendingSdc4Send = null;
         input.focus();
+        pumpOutbox();
       } else if (
         data.command === 'sdc4q-encrypt-multigrant'
       ) {
@@ -48954,9 +49377,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         // Cancel is different from save: Discord has abandoned the inline edit,
         // so the restored plaintext must not remain as a new-message draft.
         nativeEditMode = false;
-        busy = false;
-        try { pendingSdc4Send?.offlineApplicationBytes?.fill?.(0); } catch (_) {}
-        pendingSdc4Send = null;
+        editSendWaiting = false;
+        if (!outboxCurrent) {
+          busy = false;
+          try { pendingSdc4Send?.offlineApplicationBytes?.fill?.(0); } catch (_) {}
+          pendingSdc4Send = null;
+        }
         input.value = '';
         mentionAliases = [];
         mentionDisplayLastValue = '';
@@ -48965,6 +49391,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         clearTimeout(draftTimer);
         syncInputHeight();
         emitDraftNow().catch(() => {});
+        pumpOutbox();
       } else if (
         data.command ===
           'remeasure-layout'
@@ -49140,14 +49567,13 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       } else if (
         data.command ===
           'restore-ciphertext' &&
-        data.ciphertext
+        (data.ciphertext || data.parts)
       ) {
-        decryptDraft(
-          data.ciphertext
-        )
-          .then((text) => {
+        Promise.all((Array.isArray(data.parts) ? data.parts : [data.ciphertext]).map((part) => decryptDraft(part)))
+          .then((texts) => {
+            // Older texts come first, before what is already in the input.
             input.value =
-              String(text || '');
+              texts.map((text) => String(text || '')).concat(input.value === '' ? [] : [canonicalizeMentionAliases(input.value)]).join('\n');
             input.selectionStart =
               input.value.length;
             input.selectionEnd =
@@ -49157,6 +49583,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             requestCanonicalMentionResolutions();
             enforceInputLimit();
             syncInputHeight();
+            emitDraftSoon();
             input.focus();
           })
           .catch((error) => {
@@ -51345,7 +51772,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       const storedDraftForMount =
         this.encryptedDrafts.get(
           config.channelId
-        );
+        ) || this.outboxRecordFor?.(config.channelId);
       const reusableDraftSalt =
         storedDraftForMount &&
         storedDraftForMount.keyHash ===
@@ -51839,14 +52266,16 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       this.hideSecureFormattingToolbar();
       if (!active) return;
       this.perf.unmounts++;
+      const goesOn = typeof this.sendOutboxInBackground === 'function' && this.sendOutboxInBackground(active);
+      if (!goesOn && typeof this.noteOutboxInterrupted === 'function') this.noteOutboxInterrupted(active);
       try { active.secureRingHost?.classList?.remove('SDC_SECURE_RING'); } catch (_) {}
       for (const [id, record] of this.sdc4SandboxReservations) {
-        if (record?.instanceId === active.instanceId) {
+        if (!goesOn && record?.instanceId === active.instanceId) {
           this.sdc4SandboxReservations.delete(id);
         }
       }
       for (const [id, record] of this.sdc4qSandboxReservations) {
-        if (record?.instanceId === active.instanceId) {
+        if (!goesOn && record?.instanceId === active.instanceId) {
           try { record?.contentKey?.fill?.(0); } catch (_) {}
           try { record?.contentAad?.fill?.(0); } catch (_) {}
           this.sdc4qSandboxReservations.delete(id);
@@ -51946,7 +52375,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         active[field] = null;
       }
       try {
-        active.iframe?.remove?.();
+        if (!goesOn) active.iframe?.remove?.();
       } catch (_) {}
       try {
         active.shadowPort?.close?.();
@@ -52121,7 +52550,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }
       const pinnedFileSubmit = this.active;
       if (
-        pinnedFileSubmit?.nativeSecureFileSubmitInProgress === true &&
+        (pinnedFileSubmit?.nativeSecureFileSubmitInProgress === true ||
+          (Number(pinnedFileSubmit?.outboxState?.count || 0) > 0 && !pinnedFileSubmit.nativeEditModeArmed &&
+            !pinnedFileSubmit.editor?.isConnected)) &&
         pinnedFileSubmit.channelId === config.channelId &&
         pinnedFileSubmit.keyHash === config.keyHash &&
         pinnedFileSubmit.cryptoProtocol === config.cryptoProtocol &&
@@ -52459,20 +52890,25 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           else this.handleLocalEchoFrameUiMessage(record, echoId, data, 'window');
           return;
         }
+        const background = this.backgroundOutboxFor?.(data);
         const active =
-          this.active;
+          background || this.active;
         if (
           !active?.iframe?.contentWindow
         ) {
           return;
         }
         const messageContext = this.captureSecureFileSubmitContext(active);
+        const sender = typeof this.outboxSender === 'function' ? this.outboxSender(active) : this;
+        const sendItemId = String(active.outboxItem?.id || '');
         const frameCommandForActive = (command, payload) => {
-          if (this.isSecureFileSubmitContextCurrent(messageContext))
-            this.frameCommand(command, payload);
+          if (sender.isSecureFileSubmitContextCurrent(messageContext))
+            sender.frameCommand(command, sendItemId && (command === 'sent' || command === 'failed')
+              ? { ...payload, itemId: sendItemId } : payload);
         };
         const clearEncryptedDraftForActive = () => {
-          if (this.isSecureFileSubmitContextCurrent(messageContext))
+          if (sendItemId) this.settleSentOutboxDraft(active.channelId, sendItemId);
+          else if (sender.isSecureFileSubmitContextCurrent(messageContext))
             this.encryptedDrafts.delete(active.channelId);
         };
         const sourceMatches =
@@ -52505,6 +52941,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         ) {
           return;
         }
+        if (background && !this.backgroundOutboxAccepts(data, frameCommandForActive)) return;
+        if (data.type === 'sdc-secure-outbox-add') return this.handleSecureFrameOutboxAdd(data, active);
+        if (data.type === 'sdc-secure-outbox-start') return this.handleSecureFrameOutboxStart(data, active);
+        if (data.type === 'sdc-secure-outbox-state') return this.handleSecureFrameOutboxState(data, active);
         if (data.type === 'sdc-secure-canonical-mention-resolve') {
           return await this.handleSecureFrameCanonicalMentionResolve(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
@@ -52577,25 +53017,25 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           data.type ===
             'sdc-secure-sdc4-encrypt-request'
         ) {
-          return await this.handleSecureFrameSdc4EncryptRequest(data, active, frameCommandForActive, clearEncryptedDraftForActive);
+          return await sender.handleSecureFrameSdc4EncryptRequest(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (data.type === 'sdc-secure-sdc4q-multiciphertext') {
-          return await this.handleSecureFrameSdc4qMulticiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
+          return await sender.handleSecureFrameSdc4qMulticiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (
           data.type ===
             'sdc-secure-sdc4-multiciphertext'
         ) {
-          return await this.handleSecureFrameSdc4Multiciphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
+          return await sender.handleSecureFrameSdc4Multiciphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (
           data.type ===
             'sdc-secure-sdc4-ciphertext' 
         ) {
-          return await this.handleSecureFrameSdc4Ciphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
+          return await sender.handleSecureFrameSdc4Ciphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (data.type === 'sdc-secure-send-decoy-ciphertext') {
-          return await this.handleSecureFrameSendDecoyCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
+          return await sender.handleSecureFrameSendDecoyCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (data.type === 'sdc-secure-send-decoy-file-ciphertext') {
           return await this.handleSecureFrameSendDecoyFileCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
@@ -52607,13 +53047,13 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           return await this.handleSecureFrameSendFileCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (data.type === 'sdc-secure-group-sender-ratchet-request') {
-          return await this.handleSecureFrameGroupSenderRatchetRequest(data, active, frameCommandForActive, clearEncryptedDraftForActive);
+          return await sender.handleSecureFrameGroupSenderRatchetRequest(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (
           data.type ===
             'sdc-secure-send-ciphertext'
         ) {
-          return await this.handleSecureFrameSendCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
+          return await sender.handleSecureFrameSendCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive);
         }
         if (
           data.type ===
@@ -52822,10 +53262,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       this.localEchoGeometryNodes.clear();
       this.localEchoVisibleContentIndex = null;
       this.unmount('plugin-unload');
+      this.stopBackgroundOutboxes?.();
       for (const record of this.encryptedDrafts.values()) {
         try {
-          const bytes = new Uint8Array(record.ciphertext);
-          bytes.fill(0);
+          for (const part of [record.ciphertext, record.sendingCiphertext, record.waitingCiphertext]) if (part) new Uint8Array(part).fill(0);
         } catch (_) {}
       }
       this.encryptedDrafts.clear();
@@ -57909,7 +58349,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           new Set(offlineFileDescriptorIds).size !== offlineFileDescriptorIds.length)
         throw new Error('Secure Input SDC4Q offline file descriptor binding is invalid');
       const soleEditKeyId = String(request?.replacesMessageKeyId || '');
-      const deferredTargets = (!active.nativeEditModeArmed || (request?.deferredSole === true && soleEditKeyId)) &&
+      const deferredTargets = (!active.nativeEditModeArmed || (request?.deferredSole === true && soleEditKeyId) || active.outboxItem) &&
         typeof sdcDeferredCopyTargets === 'function' ? sdcDeferredCopyTargets(channelId) : null;
       const deferredSole = !!deferredTargets && request?.deferredSole === true;
       if (request?.deferredSole === true && !deferredTargets) throw new Error('Secure Input deferred copy has no target device');
@@ -58193,14 +58633,19 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       } else if (this.active !== active || active.channelId !== channelId) {
         throw new Error('secure composer changed channel while preparing native encrypted send');
       }
+      const queued = nativeOnlySubmission ? null : active.outboxItem;
+      const direct = queued?.direct === true && active.nativeSecureFileSubmitInProgress !== true;
+      if (queued?.changed) this.assertOutboxItemUnchanged(active);
+      if (queued && !direct && active.nativeEditModeArmed)
+        throw new Error('A message edit was opened while this message was waiting; it was not sent');
       const nativeReplyPending =
-        nativeOnlySubmission
+        direct ? false : nativeOnlySubmission
           ? !!this.capturePendingNativeReplyContext(channelId)
           : this.hasPendingNativeReplyState();
       const nativeEditPending =
-        !!active.nativeEditModeArmed;
+        !!active.nativeEditModeArmed && !queued;
       const nativeAttachmentPending =
-        nativeOnlySubmission
+        direct ? false : nativeOnlySubmission
           ? !!this.getNativeEncryptedAttachmentBinding(channelId)?.count
           : this.hasPendingNativeAttachmentState();
       if (
@@ -58215,7 +58660,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           invalidEmojis: [],
           validNonShortcutEmojis: [],
         };
-        const options = {
+        const options = direct && queued.reply
+          ? sdcOutgoingOptionsWithReplyContext({ alsoForwardToChannelId: undefined, location: 'chat_input' }, queued.reply)
+          : {
           alsoForwardToChannelId: undefined,
           location: 'chat_input',
         };
@@ -58317,6 +58764,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
               ),
         nativeReplyPending,
         nativeAttachmentPending,
+        queuedReply: queued?.direct === true ? queued.reply : null,
         replacedEditMessageId:
           nativeEditPending
             ? String(active.nativeEditMessageId || '')
@@ -61225,26 +61673,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           '' &&
         stored.keyHash ===
           active.keyHash &&
-        stored.ciphertext
+        this.outboxDraftParts(stored).length
       ) {
-        try {
-          active.iframe.contentWindow.postMessage(
-            {
-              type:
-                'sdc-secure-command',
-              instanceId:
-                active.instanceId,
-              command:
-                'restore-ciphertext',
-              ciphertext:
-                stored.ciphertext.slice(
-                  0
-                )
-            },
-            '*'
-          );
-        } catch (_) {}
-      }
+        this.postAuthenticatedFrameCommand(active, 'restore-ciphertext', {
+          parts: this.takeReturnedOutbox(active).concat(this.outboxDraftParts(stored)),
+        });
+      } else this.deliverReturnedOutbox(active);
       return;
     },
     async handleSecureFrameFrameReady(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
@@ -61308,6 +61742,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     },
     async handleSecureFrameNativeArrowUpEdit(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
       try {
+        if (Number(active.outboxState?.count || 0) > 0) return;
         await this.triggerNativeArrowUpEdit(
           active
         );
@@ -61444,18 +61879,23 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return;
     },
     async handleSecureFrameDraftCiphertext(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
-      if (data.empty) {
-        clearEncryptedDraftForActive();
-      } else if (
-        data.ciphertext
-      ) {
+      if (active.outboxBackground) return this.noteBackgroundOutboxDraft(data, active);
+      const sendingItemId = String(data.sendingItemId || '');
+      const sendingCiphertext = data.sendingCiphertext && !this.settledOutboxItems?.has(sendingItemId)
+        ? data.sendingCiphertext : null;
+      if (!data.ciphertext && !sendingCiphertext && !data.waitingCiphertext) {
+        this.encryptedDrafts.delete(active.channelId);
+      } else {
         this.encryptedDrafts.set(
           active.channelId,
           {
             keyHash:
               active.keyHash,
             ciphertext:
-              data.ciphertext,
+              data.ciphertext || null,
+            sendingItemId,
+            sendingCiphertext,
+            waitingCiphertext: data.waitingCiphertext || null,
             draftSalt:
               active.draftSalt
                 ?.slice?.() ||
@@ -61465,6 +61905,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           }
         );
       }
+      this.deliverReturnedOutbox(active);
       return;
     },
     async handleSecureFrameInputLimit(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
@@ -61496,9 +61937,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         active.nativeAttachmentDomIgnoreUntil = 0;
         this.RefreshSoon(0);
       }
-      frameCommandForActive(
-        'failed'
-      );
+      if (!(active.outboxItem && ['draft', 'restore-draft', 'durable-history-edit'].includes(data.operation)))
+        frameCommandForActive('failed');
       this.warn(
         'frame-crypto-error',
         {
@@ -61537,7 +61977,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     async prepareLiveDeferredCopyGrant(active, requestId, fileFsEnvelope = '') {
       if (!active || typeof sdcDeferredCopyTargets !== 'function') return null;
       let replaces = null;
-      if (active.nativeEditModeArmed) {
+      if (active.nativeEditModeArmed && !active.outboxItem) {
         replaces = deferredRowsForEditedMessage(active.channelId, active.nativeEditMessageId, SDC_DEFERRED_COPY_ROLE_COPY)[0] || null;
         if (!replaces || !replaces[1].copyMessageId) return null;
       }
@@ -61615,6 +62055,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         if (active.textCryptoProtocol !== 4) {
           throw new Error('Unexpected SDC4 sandbox request in non-SDC4 mode');
         }
+        const editArmed = !!active.nativeEditModeArmed && !active.outboxItem;
+        if (active.outboxItem?.changed) this.assertOutboxItemUnchanged(active);
         this.pruneSandboxSdc4Reservations();
         this.pruneSandboxSdc4qReservations();
         const attachmentScopedKeyIdForRequest =
@@ -61648,10 +62090,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           controlUserIntent
         );
         if (typeof flushDeferredMessageKeys === 'function') void flushDeferredMessageKeys('secure-input-send');
-        const soleEdit = active.nativeEditModeArmed && typeof deferredSoleRowForEditedMessage === 'function'
+        const soleEdit = editArmed && typeof deferredSoleRowForEditedMessage === 'function'
           ? deferredSoleRowForEditedMessage(active.channelId, active.nativeEditMessageId) : null;
         const deferredSole = !attachmentScopedKeyIdForRequest &&
-          (!active.nativeEditModeArmed || soleEdit) && typeof sdcDeferredSoleTargets === 'function'
+          (!editArmed || soleEdit) && typeof sdcDeferredSoleTargets === 'function'
           ? sdcDeferredSoleTargets(active.channelId) : null;
         if (deferredSole) {
           if (effectivePlainUtf8Bytes > SDC_DEFERRED_COPY_MAX_PLAIN_BYTES) {
@@ -62135,7 +62577,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
               wireChars: Array.from(carrierWire + ' `🔒`').length,
             };
           });
-          const nativeReplyContext = this.capturePendingNativeReplyContext(active.channelId);
+          const queuedReply = active.outboxItem?.direct === true;
+          const nativeReplyContext = queuedReply ? active.outboxItem.reply : this.capturePendingNativeReplyContext(active.channelId);
           await enqueueHybridAsyncMultiDeviceFanout(active.channelId, {
             multiMessageFanout: true,
             hybridOffline: true,
@@ -62149,7 +62592,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             profile: SDC_HYBRID_ASYNC_PROFILE,
           }, offlineFileSend ? 'secure-input-offline-file-fallback' : 'secure-input-offline-fallback', nativeReplyContext);
           offlineFanoutPartsSent = parts.length;
-          if (nativeReplyContext)
+          if (nativeReplyContext && !queuedReply)
             this.clearNativeReplyContextAfterDirectSend(active.channelId);
           if (offlineFileSend) {
             if (!this.hasPendingNativeAttachmentState())
@@ -62751,7 +63194,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       try {
         if (active.textCryptoProtocol !== 5)
           throw new Error('Secure Input decoy ciphertext received outside SDCD1 mode');
-        if (active.nativeEditModeArmed || this.hasPendingNativeReplyState() || this.hasPendingNativeAttachmentState())
+        if (active.outboxItem?.direct !== true && (active.nativeEditModeArmed || this.hasPendingNativeReplyState() || this.hasPendingNativeAttachmentState()))
           throw new Error('Secure Input SDCD1 currently supports text-only new messages; edit/reply/attachment state must be cleared');
         const channel = Discord.getChannel(String(active.channelId || ''));
         if (channel?.type !== 1) throw new Error('Secure Input SDCD1 is DM-only');
@@ -62910,7 +63353,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
               this.assertSecureFileSubmitContext(transactionContext);
               this.assertOfflineTextFileFallbackContext(active, data);
               await enqueueHybridAsyncMultiDeviceFanout(active.channelId, offlineBuilt, 'secure-input-long-file-offline',
-                this.capturePendingNativeReplyContext(active.channelId));
+                active.outboxItem?.direct === true ? active.outboxItem.reply : this.capturePendingNativeReplyContext(active.channelId));
               transport = encodeSdc4FileFsDetachedCarrier(offlineBuilt.batchId);
             } else {
               transport = String(offlineBuilt.wire || '') + ' `🔒`';
@@ -63057,7 +63500,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }
       try {
         if (active.textCryptoProtocol === 3) {
-          const expectedGroupFileEnvelope = this.getSecureGroupFileFsEnvelope(active.channelId);
+          const expectedGroupFileEnvelope = active.outboxItem?.direct === true
+            ? active.outboxItem.groupEnvelope : this.getSecureGroupFileFsEnvelope(active.channelId);
           const usedGroupFileEnvelope = String(data.groupFileFsEnvelope || '');
           const withoutFileList = expectedGroupFileEnvelope.startsWith(SDC3_FILE_MANIFEST_PREFIX)
             ? expectedGroupFileEnvelope.slice(expectedGroupFileEnvelope.indexOf(SDC3_FILE_MANIFEST_END) + SDC3_FILE_MANIFEST_END.length)
@@ -63089,7 +63533,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         const readyTransport = String(data.transport || '');
         if (active.textCryptoProtocol === 3 &&
             this.countSecureTextCharacters(readyTransport) > this.getDiscordMessageContentLimit()) {
-          if (this.hasPendingNativeAttachmentState())
+          if (active.outboxItem?.direct !== true && this.hasPendingNativeAttachmentState())
             throw new Error('Encrypted GROUP/public caption plus attachment metadata exceeds the Discord message budget; shorten the caption or send fewer files');
           this.log('sdc3-secure-transport-file-fallback', {
             channelId: active.channelId,
@@ -66119,7 +66563,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     },
     getSecureSdc4FileFsDescriptors(channelId) {
       const active = this.active;
-      if (active?.nativeEditModeArmed && String(active.channelId || '') === String(channelId || '')) {
+      if (active?.outboxItem?.direct === true && String(active.channelId || '') === String(channelId || '')) return [];
+      if (active?.nativeEditModeArmed && !active.outboxItem && String(active.channelId || '') === String(channelId || '')) {
         const rows = Array.isArray(active.nativeEditAttachmentFileFsDescriptors)
           ? normalizeSdc4FileFsDescriptors(active.nativeEditAttachmentFileFsDescriptors)
           : [];
@@ -66152,8 +66597,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     },
     async getSecureSdc4AttachmentScopedKeyId(channelId) {
       const active = this.active;
+      if (active?.outboxItem?.direct === true && String(active.channelId || '') === String(channelId || '')) return null;
       if (
-        active?.nativeEditModeArmed &&
+        active?.nativeEditModeArmed && !active.outboxItem &&
         String(active.channelId || '') === String(channelId || '')
       ) {
         const preserved = String(active.nativeEditAttachmentScopedKeyId || '');
@@ -66235,6 +66681,427 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     return await Utils.GetKeyByHash(channelConfig.k);
   }
+  Object.assign(SecureComposer, {
+    settledOutboxItems: new Set(),
+    handleSecureFrameOutboxAdd(data, active) {
+      const itemId = String(data.itemId || '');
+      if (!/^[A-Za-z0-9_-]{16}$/.test(itemId)) return;
+      if (!(active.outboxItems instanceof Map)) active.outboxItems = new Map();
+      const native = this.outboxNativeState(active);
+      const earlier = Array.from(active.outboxItems.values()).filter((row) => !row.direct);
+      const ownFiles = native.files.filter((key) => !earlier.some((row) => row.files.includes(key)));
+      const replyIsNew = native.reply && !earlier.some((row) => row.replyKey === native.reply);
+      const files = active.nativeSecureFileSubmitInProgress !== true && (ownFiles.length > 0 ||
+        (!native.files.length && !earlier.some((row) => row.hadFiles) && this.hasPendingNativeAttachmentState()));
+      if (!files && Number(data.plainLength || 0) === 0) {
+        this.postAuthenticatedFrameCommand(active, 'outbox-dropped', { itemId });
+        return;
+      }
+      const reply = replyIsNew ? this.capturePendingNativeReplyContext(active.channelId) : null;
+      const direct = !files && (!replyIsNew || (!!reply && active.textCryptoProtocol !== 5));
+      const item = { id: itemId, direct, reply: direct ? reply : null, hadFiles: files, files: files ? ownFiles : [],
+        replyKey: replyIsNew ? native.reply : '',
+        groupEnvelope: direct && active.textCryptoProtocol === 3 ? this.getSecureGroupFileFsEnvelope(active.channelId) : '' };
+      active.outboxItems.set(itemId, item);
+      if (direct && reply) this.clearNativeReplyContextAfterDirectSend(active.channelId);
+      this.admitOutboxItems(active);
+    },
+    admitOutboxItems(active) {
+      for (const other of this.backgroundOutboxes.values()) {
+        if (other === active) break;
+        if (other.channelId === active.channelId) return;
+      }
+      for (const item of active.outboxItems?.values?.() || []) {
+        if (item.admitted) continue;
+        item.admitted = true;
+        this.postAuthenticatedFrameCommand(active, 'outbox-admitted', { itemId: item.id, direct: item.direct, groupEnvelope: item.groupEnvelope });
+      }
+    },
+    outboxNativeState(active) {
+      const records = this.getNativeEncryptedAttachmentBinding(active.channelId)?.records || [];
+      const reply = this.hasPendingNativeReplyState()
+        ? JSON.stringify(this.capturePendingNativeReplyContext(active.channelId)?.messageReference || 'shown') : '';
+      return { files: records.map((row) => `${row.addedAt}|${row.filename || ''}`), reply };
+    },
+    handleSecureFrameOutboxStart(data, active) {
+      const item = active.outboxItems?.get(String(data.itemId || '')) || null;
+      active.outboxItem = item;
+      if (!item || item.direct) return;
+      if (active.outboxBackground) { item.changed = true; return; }
+      const native = this.outboxNativeState(active);
+      item.changed = native.reply !== item.replyKey || native.files.join('\n') !== item.files.join('\n');
+    },
+    assertOutboxItemUnchanged(active) {
+      if (active?.outboxItem?.changed)
+        throw new Error('The files or the reply changed while this message was waiting; it was not sent');
+    },
+    handleSecureFrameOutboxState(data, active) {
+      const before = Number(active.outboxState?.count || 0);
+      active.outboxState = { count: Math.max(0, Math.min(99, Number(data.count) || 0)), failed: data.failed === true };
+      if (!data.current) active.outboxItem = null;
+      if (active.outboxState.count === 0) {
+        active.outboxItems?.clear?.();
+        if (before > 0) this.RefreshSoon(0);
+      }
+      if (active.outboxBackground) {
+        active.outboxBackground.progressAt = Date.now();
+        if (active.outboxState.failed || !active.outboxState.count) this.endBackgroundOutbox(active);
+      }
+      SdcSendQueueNotice.update();
+    },
+    settleSentOutboxDraft(channelId, itemId) {
+      for (const sender of [this.active, ...this.backgroundOutboxes.values()]) sender?.outboxItems?.delete?.(itemId);
+      this.settledOutboxItems.add(itemId);
+      while (this.settledOutboxItems.size > 256) this.settledOutboxItems.delete(this.settledOutboxItems.values().next().value);
+      const records = [this.encryptedDrafts.get(channelId), ...this.returnedOutboxes,
+        ...Array.from(this.backgroundOutboxes.values(), (row) => row.outboxBackground.record)];
+      for (const record of records) {
+        if (record?.sendingItemId !== itemId) continue;
+        record.sendingItemId = '';
+        record.sendingCiphertext = null;
+      }
+      if (records[0] && !this.outboxDraftParts(records[0]).length) this.encryptedDrafts.delete(channelId);
+    },
+    BACKGROUND_STALL_MS: 120000,
+    backgroundOutboxes: new Map(),
+    returnedOutboxes: [],
+    outboxDraftParts(record) {
+      return [record?.sendingCiphertext, record?.waitingCiphertext, record?.ciphertext].filter(Boolean).map((part) => part.slice(0));
+    },
+    backgroundOutboxFor(data) {
+      const active = this.backgroundOutboxes.get(String(data?.instanceId || ''));
+      return active && data.frameAuthToken === active.frameAuthToken && data.channelId === active.channelId ? active : null;
+    },
+    backgroundOutboxConfig(active) {
+      const config = Utils.GetChannelConfig(active.channelId);
+      return config?.e && config.k && !DuressRuntime.active && Utils.GetGlobalChatControlProtection()
+        ? { channelId: active.channelId, keyHash: config.k, cryptoProtocol: 3 } : null;
+    },
+    outboxSender(active) {
+      const composer = this;
+      return new Proxy(composer, {
+        get(target, key) {
+          const background = target.active !== active && target.backgroundOutboxes.get(active.instanceId) === active;
+          if (key === 'active') return background || target.active === active ? active : null;
+          if (key === 'getCurrentConfig' && background) return () => target.backgroundOutboxConfig(active);
+          if (key === 'RefreshSoon') return (delay) => target.RefreshSoon(delay);
+          return target[key];
+        },
+        set(target, key, value) { target[key] = value; return true; },
+      });
+    },
+    sendOutboxInBackground(active) {
+      const state = active?.outboxState;
+      const next = active?.outboxItem || active?.outboxItems?.values?.().next().value;
+      if (!this.started || !active?.iframe?.contentWindow || !state?.count || state.failed || !next?.direct ||
+          active.nativeSecureFileSubmitInProgress === true || this.backgroundOutboxConfig(active)?.keyHash !== active.keyHash) return false;
+      const stored = this.encryptedDrafts.get(active.channelId);
+      active.outboxBackground = { database: DataBase, databaseKey: Cache.dbKey, progressAt: Date.now(), inputSaved: false,
+        record: { keyHash: active.keyHash, channelId: active.channelId, draftSalt: active.draftSalt?.slice?.() || null, ciphertext: null,
+          sendingItemId: stored?.sendingItemId || '', sendingCiphertext: stored?.sendingCiphertext || null, waitingCiphertext: stored?.waitingCiphertext || null } };
+      if (stored) {
+        Object.assign(stored, { sendingItemId: '', sendingCiphertext: null, waitingCiphertext: null });
+        if (!stored.ciphertext) this.encryptedDrafts.delete(active.channelId);
+      }
+      this.backgroundOutboxes.set(active.instanceId, active);
+      try {
+        active.iframe.inert = true;
+        active.iframe.style.setProperty('visibility', 'hidden', 'important');
+        active.iframe.style.setProperty('pointer-events', 'none', 'important');
+      } catch (_) {}
+      this.postAuthenticatedFrameCommand(active, 'outbox-background');
+      this.watchBackgroundOutboxes();
+      this.log('outbox-goes-on-in-background', { channelId: active.channelId, count: state.count });
+      return true;
+    },
+    backgroundOutboxAccepts(data, frameCommandForActive) {
+      const type = String(data.type || '');
+      if (type === 'sdc-secure-send-file-ciphertext' || type === 'sdc-secure-send-decoy-file-ciphertext') {
+        frameCommandForActive('failed');
+        return false;
+      }
+      return ['sdc-secure-outbox-add', 'sdc-secure-outbox-start', 'sdc-secure-outbox-state', 'sdc-secure-draft-ciphertext',
+        'sdc-secure-sdc4-encrypt-request', 'sdc-secure-sdc4q-multiciphertext', 'sdc-secure-sdc4-multiciphertext',
+        'sdc-secure-sdc4-ciphertext', 'sdc-secure-send-ciphertext', 'sdc-secure-send-decoy-ciphertext',
+        'sdc-secure-group-sender-ratchet-request', 'sdc-secure-frame-error'].includes(type);
+    },
+    noteBackgroundOutboxDraft(data, active) {
+      const background = active.outboxBackground, record = background.record;
+      const sent = this.settledOutboxItems.has(String(data.sendingItemId || ''));
+      record.sendingItemId = sent ? '' : String(data.sendingItemId || '');
+      record.sendingCiphertext = sent ? null : data.sendingCiphertext || null;
+      record.waitingCiphertext = data.waitingCiphertext || null;
+      if (background.inputSaved) return;
+      background.inputSaved = true;
+      if (this.active?.channelId === active.channelId) return;
+      if (data.ciphertext) this.encryptedDrafts.set(active.channelId, { keyHash: active.keyHash, ciphertext: data.ciphertext,
+        draftSalt: active.draftSalt?.slice?.() || null, updatedAt: Date.now() });
+      else this.encryptedDrafts.delete(active.channelId);
+    },
+    watchBackgroundOutboxes() {
+      clearTimeout(this.backgroundOutboxTimer);
+      if (!this.backgroundOutboxes.size) return;
+      this.backgroundOutboxTimer = setTimeout(() => {
+        for (const active of Array.from(this.backgroundOutboxes.values())) {
+          const { database, databaseKey, progressAt } = active.outboxBackground;
+          if (DataBase !== database || Cache.dbKey !== databaseKey || Date.now() - progressAt > this.BACKGROUND_STALL_MS ||
+              this.backgroundOutboxConfig(active)?.keyHash !== active.keyHash) this.endBackgroundOutbox(active);
+        }
+        this.watchBackgroundOutboxes();
+      }, 1000);
+    },
+    endBackgroundOutbox(active) {
+      if (!this.backgroundOutboxes.delete(active.instanceId)) return;
+      try { active.iframe?.remove?.(); } catch (_) {}
+      for (const reservations of [this.sdc4SandboxReservations, this.sdc4qSandboxReservations]) {
+        for (const [id, record] of reservations) {
+          if (record?.instanceId !== active.instanceId) continue;
+          for (const bytes of [record.contentKey, record.contentAad, record.deferredSpec?.key]) { try { bytes?.fill?.(0); } catch (_) {} }
+          reservations.delete(id);
+        }
+      }
+      const { record } = active.outboxBackground, count = Number(active.outboxState?.count || 0);
+      if (count && this.started) {
+        this.returnedOutboxes.push(record);
+        this.toast(SdcUiI18n.pick(
+          `${count} message(s) were not sent in a conversation you left. Their text is back in its input.`,
+          `${count} message(s) ne sont pas partis dans une conversation que tu as quittée. Leur texte est revenu dans sa zone de saisie.`), 'error');
+        if (this.active) this.deliverReturnedOutbox(this.active);
+      }
+      for (const other of [...this.backgroundOutboxes.values(), this.active]) {
+        if (other && other.channelId === active.channelId) this.admitOutboxItems(other);
+      }
+      SdcSendQueueNotice.update();
+    },
+    outboxRecordFor(channelId) {
+      return this.returnedOutboxes.find((row) => row.channelId === channelId) ||
+        Array.from(this.backgroundOutboxes.values()).find((row) => row.channelId === channelId)?.outboxBackground.record;
+    },
+    takeReturnedOutbox(active) {
+      const mine = this.returnedOutboxes.filter((row) => row.channelId === active.channelId && row.keyHash === active.keyHash);
+      this.returnedOutboxes = this.returnedOutboxes.filter((row) => !mine.includes(row));
+      return mine.flatMap((row) => this.outboxDraftParts(row));
+    },
+    deliverReturnedOutbox(active) {
+      if (!active?.keyReady || active.nativeEditModeArmed || this.active !== active || !this.returnedOutboxes.length) return;
+      const parts = this.takeReturnedOutbox(active);
+      if (parts.length) this.postAuthenticatedFrameCommand(active, 'restore-ciphertext', { parts });
+    },
+    stopBackgroundOutboxes() {
+      let lost = 0;
+      for (const active of Array.from(this.backgroundOutboxes.values())) {
+        lost += Number(active.outboxState?.count || 0);
+        this.endBackgroundOutbox(active);
+      }
+      clearTimeout(this.backgroundOutboxTimer);
+      this.returnedOutboxes = [];
+      if (lost) this.toast(SdcUiI18n.pick(`SDC was locked or stopped: ${lost} message(s) were not sent.`,
+        `SDC a été verrouillé ou arrêté : ${lost} message(s) ne sont pas partis.`), 'error');
+    },
+    noteOutboxInterrupted(active) {
+      const count = Number(active?.outboxState?.count || 0);
+      if (!count) return;
+      SdcSendQueueNotice.update();
+      if (!this.started) {
+        this.toast(SdcUiI18n.pick(`SDC was locked or stopped: ${count} message(s) were not sent.`,
+          `SDC a été verrouillé ou arrêté : ${count} message(s) ne sont pas partis.`), 'error');
+        return;
+      }
+      if (!this.encryptedDrafts.get(active.channelId)) return;
+      this.toast(SdcUiI18n.pick(
+        `${count} message(s) had not left yet. Come back to that conversation: the text is in the input.`,
+        `${count} message(s) n'étaient pas encore partis. Reviens dans cette conversation : le texte est dans la zone de saisie.`), 'info');
+    },
+  });
+  const NativeSendQueue = {
+    MAX_WAIT_MS: 60000,
+    channels: new Map(),
+    generation: 0,
+    start() {
+      this.channels.clear();
+      Discord.queueNativeSend = (args, run) => this.submit(args, run);
+    },
+    stop() {
+      let lost = 0;
+      for (const queue of this.channels.values()) lost += queue.jobs.length;
+      this.channels.clear();
+      this.generation++;
+      Discord.queueNativeSend = null;
+      SdcSendQueueNotice.update();
+      if (lost) {
+        try {
+          SecureComposer.toast(SdcUiI18n.pick(`SDC was locked or stopped: ${lost} message(s) were not sent.`,
+            `SDC a été verrouillé ou arrêté : ${lost} message(s) ne sont pas partis.`), 'error');
+        } catch (_) {}
+      }
+    },
+    state(channelId) {
+      const queue = this.channels.get(String(channelId || ''));
+      return { count: queue ? queue.jobs.length + (queue.current ? 1 : 0) : 0, failed: queue?.failed === true };
+    },
+    encrypts(channelId, content) {
+      return !!Utils.GetChannelConfig(channelId)?.e || prefixRegex.test(content);
+    },
+    submit(args, run) {
+      const channelId = args[0], message = args[1], options = args[3];
+      const content = typeof message?.content === 'string' ? message.content : null;
+      if (typeof channelId !== 'string' || content === null || Array.isArray(message) ||
+          TrustedSystemMessageObjects.has(message) || TrustedFinalEncryptedMessageObjects.has(message) ||
+          content.startsWith('NOENC:SDCSECURE:') || options?.attachmentsToUpload?.length || message.attachments?.length ||
+          DuressRuntime.active || !this.encrypts(channelId, content)) return run(args);
+      const queue = this.channels.get(channelId) || { jobs: [], current: null, failed: false };
+      this.channels.set(channelId, queue);
+      const sticker = getOutgoingStickerIds(args, message).length > 0 || content === '';
+      const job = { args: Array.from(args), content, run, database: DataBase, restorable: !sticker, generation: this.generation,
+        encrypted: !!Utils.GetChannelConfig(channelId)?.e };
+      const done = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+      done.catch(() => {});
+      queue.jobs.push(job);
+      queue.failed = false;
+      void this.pump(channelId, queue);
+      SdcSendQueueNotice.update();
+      return sticker ? done : Promise.resolve(null);
+    },
+    assertStillEncrypted(channelId, job) {
+      const otherChannel = String(Cache.channelId || '') !== channelId;
+      if (DataBase !== job.database || (job.encrypted && !Utils.GetChannelConfig(channelId)?.e) ||
+          (otherChannel && Cache.channelBlacklist === 1))
+        throw new Error('The encryption settings changed while this message was waiting; it was not sent');
+    },
+    async pump(channelId, queue) {
+      if (queue.current || queue.failed || this.channels.get(channelId) !== queue) return;
+      const job = queue.jobs.shift();
+      if (!job) { this.channels.delete(channelId); SdcSendQueueNotice.update(); return; }
+      queue.current = job;
+      let timer = null, released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        clearTimeout(timer);
+        if (queue.current === job) queue.current = null;
+        void this.pump(channelId, queue);
+        SdcSendQueueNotice.update();
+      };
+      timer = setTimeout(release, this.MAX_WAIT_MS);
+      try {
+        this.assertStillEncrypted(channelId, job);
+        const args = job.args.slice();
+        args[1] = { ...job.args[1], content: job.content };
+        job.resolve(await job.run(args));
+      } catch (error) {
+        console.warn(`[SDC][QUEUE][v70.26.11] message not sent: ${error?.message || error}`, { channelId });
+        job.reject(error);
+        if (job.generation === this.generation && (this.channels.get(channelId) || queue) === queue) {
+          if (job.restorable) {
+            this.channels.set(channelId, queue);
+            queue.jobs.unshift(job);
+            queue.failed = true;
+            if (String(Cache.channelId || '') !== channelId) {
+              try {
+                SecureComposer.toast(SdcUiI18n.pick('A message was not sent in another conversation. Go back there to try again.',
+                  'Un message n\'est pas parti dans une autre conversation. Retournes-y pour réessayer.'), 'error');
+              } catch (_) {}
+            }
+          }
+        }
+      }
+      release();
+    },
+    retry(channelId) {
+      const queue = this.channels.get(String(channelId || ''));
+      if (!queue) return;
+      queue.failed = false;
+      void this.pump(String(channelId), queue);
+      SdcSendQueueNotice.update();
+    },
+    restore(channelId) {
+      const id = String(channelId || ''), queue = this.channels.get(id);
+      if (!queue || queue.current || String(Cache.channelId || '') !== id) return false;
+      const text = queue.jobs.map((job) => job.content).join('\n');
+      const dispatcher = SecureComposer.resolveComponentDispatch?.();
+      if (!dispatcher?.dispatchToLastSubscribed) return false;
+      dispatcher.dispatchToLastSubscribed('INSERT_TEXT', { content: text, plainText: text });
+      this.channels.delete(id);
+      SdcSendQueueNotice.update();
+      return true;
+    },
+  };
+  const SdcSendQueueNotice = {
+    SHOW_AFTER_MS: 500,
+    host: null,
+    timer: null,
+    since: 0,
+    current() {
+      const active = SecureComposer.active;
+      const channelId = String(Cache?.channelId || '');
+      let background = 0;
+      for (const row of SecureComposer.backgroundOutboxes.values()) if (row.channelId === channelId) background += Number(row.outboxState?.count || 0);
+      const mounted = active && String(active.channelId) === channelId ? Number(active.outboxState?.count || 0) : 0;
+      if (mounted + background > 0)
+        return { count: mounted + background, failed: mounted > 0 && active.outboxState.failed, active, channelId };
+      return { ...NativeSendQueue.state(channelId), active: null, channelId };
+    },
+    update() {
+      try { this.render(); } catch (error) { console.debug('[SDC][QUEUE][v70.26.11] notice unavailable', error?.message || error); }
+    },
+    render() {
+      const state = this.current();
+      if (!state.count) {
+        this.since = 0;
+        clearTimeout(this.timer);
+        this.timer = null;
+        this.host?.remove?.();
+        this.host = null;
+        return;
+      }
+      if (!this.since) this.since = Date.now();
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.update(), 250);
+      if (!state.failed && Date.now() - this.since < this.SHOW_AFTER_MS) return;
+      const surface = state.active?.iframe || state.active?.shadowHost || SecureComposer.findNativeEditor();
+      const rect = surface?.getBoundingClientRect?.();
+      if (!rect || rect.width < 1) { this.host?.remove?.(); this.host = null; return; }
+      if (!this.host) this.host = this.build();
+      const pick = SdcUiI18n.pick;
+      this.host.label.textContent = state.failed
+        ? pick(`⚠ ${state.count} message(s) not sent`, `⚠ ${state.count} message(s) non envoyé(s)`)
+        : pick(`⏳ Sending: ${state.count} message(s)`, `⏳ Envoi en cours : ${state.count} message(s)`);
+      this.host.style.borderColor = state.failed ? '#da373c' : '#4e5058';
+      for (const button of this.host.buttons) button.style.display = state.failed ? '' : 'none';
+      this.host.style.left = `${Math.round(rect.left)}px`;
+      this.host.style.bottom = `${Math.round(window.innerHeight - rect.top + 14)}px`;
+    },
+    build() {
+      const host = document.createElement('div');
+      host.id = 'SDC_SEND_QUEUE_NOTICE';
+      host.setAttribute('role', 'status');
+      host.style.cssText = 'position:fixed;z-index:1000;display:flex;align-items:center;gap:8px;padding:3px 10px;' +
+        'border-radius:8px;border:1px solid #4e5058;background:#1e1f22;color:#dbdee1;font:13px/20px sans-serif;pointer-events:none';
+      host.label = document.createElement('span');
+      host.appendChild(host.label);
+      const button = (text, action) => {
+        const node = document.createElement('button');
+        node.type = 'button';
+        node.textContent = text;
+        node.style.cssText = 'pointer-events:auto;cursor:pointer;border:0;border-radius:4px;padding:1px 8px;background:#4e5058;color:#fff;font:inherit';
+        node.addEventListener('click', () => {
+          const state = this.current();
+          if (state.failed) action(state);
+          this.update();
+        });
+        host.appendChild(node);
+        return node;
+      };
+      host.buttons = [
+        button(SdcUiI18n.pick('Try again', 'Réessayer'), (state) => state.active
+          ? SecureComposer.postAuthenticatedFrameCommand(state.active, 'outbox-retry') : NativeSendQueue.retry(state.channelId)),
+        button(SdcUiI18n.pick('Take the text back', 'Reprendre le texte'), (state) => state.active
+          ? SecureComposer.postAuthenticatedFrameCommand(state.active, 'outbox-restore') : NativeSendQueue.restore(state.channelId)),
+      ];
+      document.body.appendChild(host);
+      return host;
+    },
+  };
   const filenameLimit = CONFIG.limits.maxFilenameLength;
   const filenameRegex = CONFIG.patterns.filename;
   async function encryptFilename(key, filename, channelId, senderId) {
@@ -67917,9 +68784,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     Sdc4FileFsVaultRunning = true;
     SdcActiveProfile.loaded = true;
     scheduleStartupChannelCacheRecovery(0);
+    NativeSendQueue.start();
     Discord.detour_enqueue = function () {
       const self = this;
-      const args = arguments;
+      let args = arguments;
       let secureQueueToken = null;
       let secureQueueRecord = null;
       let secureQueueComposer = null;
@@ -68040,6 +68908,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             SecureComposer.ObserveOutgoing(channelId, message);
           if (secureOutgoing?.suppress) {
             return null;
+          }
+          if (secureQueueRecord?.queuedReply) {
+            args = Array.from(args);
+            args[3] = sdcOutgoingOptionsWithReplyContext(args[3], secureQueueRecord.queuedReply);
           }
           if (Array.isArray(secureOutgoing?.offlineFileRecipientDeviceIds) &&
               secureOutgoing.offlineFileRecipientDeviceIds.length) {
@@ -69234,6 +70106,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   function Unload() {
     Sdc4FileFsVaultRunning = false;
     Sdc4FileFsVaultEpoch++;
+    NativeSendQueue.stop();
     SdcActiveProfile.loaded = false;
     clearSdc4FileFsRuntimeVaults();
     invalidateSelfHistoryRuntime();
