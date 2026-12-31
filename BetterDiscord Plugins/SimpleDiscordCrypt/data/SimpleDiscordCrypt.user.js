@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.8.2
+// @version      1.7.8.3
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -9,17 +9,18 @@
 // @updateURL    https://raw.githubusercontent.com/s4dic/discord/refs/heads/main/BetterDiscord%20Plugins/SimpleDiscordCrypt/SimpleDiscordCryptLoader.plugin.js
 // ==/UserScript==
 
+
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.16';
+    window.SdcRuntimeBuild = () => 'v70.26.17';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.16] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.17] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.74';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.75';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -23644,7 +23645,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     if (!Number.isFinite(messageTime) || messageTime <= 0) return false;
     return messageTime < cutoff;
   }
-  async function encryptGroupSenderRatchetCompressedString(keyHash, groupKey, content, channelId, senderId) {
+  async function localGroupSenderSigningKey(keyHash, senderId) {
     const metaBefore = getGroupSenderRatchetMeta(keyHash);
     if (metaBefore && metaBefore.signed !== true) {
       const error = new Error('This GROUP key epoch predates sender signatures: redistribute the GROUP key (Group identity trust) to start a signed epoch');
@@ -23659,6 +23660,22 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       if (!scalar) throw new Error('This device has no GROUP sender signing key for the current epoch; redistribute the GROUP key');
       signingKey = await importGroupSenderSigningPrivateKey(metaBefore.signingPublicKeys?.[id], scalar);
     }
+    return signingKey;
+  }
+  async function signGroupSenderRatchetTransport(keyHash, channelId, senderId, reservation, transport) {
+    const signingKey = await localGroupSenderSigningKey(keyHash, senderId);
+    if (!signingKey) throw new Error('GROUP sender-ratchet state disappeared before the message was signed');
+    const text = String(transport || ''), end = text.indexOf(' `🔒`');
+    if (end <= 0) throw new Error('GROUP sender-ratchet Secure Input transport is malformed');
+    const bytes = Utils.PayloadDecode(text.slice(0, end)), envelope = bytes.slice(16);
+    if (!Utils.IsAesV3Envelope(envelope) || envelope[10] !== SDC_GROUP_SENDER_SIG_FLAG)
+      throw new Error('GROUP sender-ratchet Secure Input envelope is not marked as signed');
+    const transcript = await groupSenderSignatureTranscript(channelId, senderId, reservation, reservation.deviceId, reservation.n, envelope);
+    const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signingKey, transcript));
+    return Utils.PayloadEncode(Utils.ConcatBuffers([bytes, signature])) + text.slice(end);
+  }
+  async function encryptGroupSenderRatchetCompressedString(keyHash, groupKey, content, channelId, senderId) {
+    const signingKey = await localGroupSenderSigningKey(keyHash, senderId);
     const reservation = await reserveGroupSenderRatchetSend(keyHash, channelId);
     if (!reservation) return null;
     let domain = reservation.domainKeyBytes.slice();
@@ -47770,6 +47787,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       let plain = encoder.encode(ratchetPlaintext).buffer;
       plain = await tryCompress(plain);
       const header = getV3Header(0x01);
+      header[10] = 0x01; // signed: the parent adds the signature (v70.26.17)
       const nonce = randomBytes(12);
       const aad = concatBuffers([header, v3AadContext()]);
       const ciphertext = await sandboxAes256GcmEncrypt(domainKey, nonce, new Uint8Array(plain), aad);
@@ -47782,7 +47800,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return {
         transport, klipyUrls, plainLength: String(text || '').length,
         groupFileFsEnvelope: currentGroupFileFsEnvelope(),
-        groupSenderRatchet: { generation: metadata.generation, epoch: metadata.epoch, n: metadata.n, deviceId: metadata.deviceId },
+        groupSenderRatchetRequestId: pending.requestId,
       };
     } finally { try { domainKey.fill(0); } catch (_) {} }
   }
@@ -49518,9 +49536,13 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       } else if (
         data.command === 'group-sender-ratchet-denied'
       ) {
-        pendingGroupSenderRatchetSend = null;
-        busy = false;
-        throw new Error(String(data.message || 'GROUP sender-ratchet grant denied'));
+        if (pendingGroupSenderRatchetSend && data.requestId === pendingGroupSenderRatchetSend.requestId) {
+          pendingGroupSenderRatchetSend = null;
+          sendParent('sdc-secure-frame-error', { operation: 'group-sender-ratchet', message: String(data.message || 'GROUP sender-ratchet grant denied') });
+        }
+      } else if (data.command === 'set-group-sender-ratchet') {
+        // The key became (or stopped being) a one-key-per-message key after mount.
+        groupSenderRatchetEnabled = data.enabled === true && textCryptoProtocol === 3;
       } else if (
         data.command === 'set-group-file-fs-envelope'
       ) {
@@ -58771,6 +58793,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             [channelId, messageObject, undefined, options]
           );
         } catch (error) {
+          this.noteDiscordSendRejection?.(error);
           scheduleSelfHistoryOutboundCompletion(channelId, transport, false, selfHistoryContext,
             await commitSelfHistoryPrimaryQueueResult(channelId, transport, false, selfHistoryContext));
           this.warn('discord-encrypted-send-rejected', {
@@ -58883,6 +58906,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           if (record.nativeMode !== 'edit') {
             const outcome = await queueResultPromise;
             if (!outcome.succeeded) {
+              this.noteDiscordSendRejection?.(outcome.error);
               this.warn('discord-encrypted-native-send-rejected', {
                 channelId,
                 nativeMode: record.nativeMode,
@@ -60713,6 +60737,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         channelReady &&
         this.currentIsolationMode === 'sandbox-iframe-self-crypto';
       if (active.textCryptoProtocol === 3) {
+        this.syncGroupSenderRatchetMode?.(active);
         this.postAuthenticatedFrameCommand(active, 'set-group-file-fs-envelope', {
           envelope: this.getSecureGroupFileFsEnvelope(active.channelId),
         });
@@ -62040,8 +62065,11 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           );
         }
       } else {
-        this.toast(
-          'SDC Secure Input : erreur du chiffrement isolé.',
+        const groupReason = data.operation === 'group-sender-ratchet' ? String(data.message || '').slice(0, 200) : '';
+        this.toast(groupReason
+          ? SdcUiI18n.pick(`Group message not sent; its text is kept. Give the key again: SDC menu › Group identity trust › Distribute privately. (${groupReason})`,
+            `Message de groupe non envoyé ; son texte est conservé. Redonne la clé : menu SDC › Confiance d’identité du groupe › Distribuer en privé. (${groupReason})`)
+          : 'SDC Secure Input : erreur du chiffrement isolé.',
           'error'
         );
       }
@@ -63517,6 +63545,25 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }
       return;
     },
+    syncGroupSenderRatchetMode(active) {
+      if (active?.textCryptoProtocol !== 3) return;
+      const epoch = Number(getGroupSenderRatchetMeta(active.keyHash)?.epoch || 0);
+      const enabled = epoch > 0 || Number(DataBase?.keys?.[active.keyHash]?.groupSenderRatchetPendingEpoch || 0) > 0;
+      if (enabled === active.groupSenderRatchetEnabled) return;
+      active.groupSenderRatchetEnabled = enabled;
+      this.postAuthenticatedFrameCommand(active, 'set-group-sender-ratchet', { enabled });
+    },
+    discordSendRejections: new WeakSet(),
+    noteDiscordSendRejection(error) {
+      if (error && typeof error === 'object') this.discordSendRejections.add(error);
+    },
+    secureSendFailureDetails(error) {
+      const details = sdcDiscordSendFailureDetails(error);
+      if (details.httpStatus || details.discordCode) return details;
+      if (error && typeof error === 'object' && this.discordSendRejections.has(error))
+        return { ...details, reason: `Discord refused the message without a status (${error.constructor?.name || 'object'}: ${Object.keys(error).slice(0, 8).join(', ') || 'no field'})` };
+      return error instanceof Error && error.message ? { ...details, reason: String(error.message).slice(0, 200) } : details;
+    },
     async handleSecureFrameGroupSenderRatchetRequest(data, active, frameCommandForActive, clearEncryptedDraftForActive) {
       const requestId = String(data.requestId || '');
       try {
@@ -63526,23 +63573,20 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         const config = Utils.GetChannelConfig(active.channelId);
         const keyHash = String(config?.k || '');
         const keyObj = DataBase?.keys?.[keyHash];
+        if (keyHash !== active.keyHash) throw new Error('The key of this conversation changed; try again');
         if (!keyObj || keyObj.t !== 1 || !getGroupSenderRatchetMeta(keyHash))
-          throw new Error('Active GROUP sender-ratchet state disappeared before Secure Input send');
+          throw new Error('The private distribution of this GROUP key is not complete');
+        await localGroupSenderSigningKey(keyHash, String(Discord.getCurrentUser()?.id || ''));
         const reservation = await reserveGroupSenderRatchetSend(keyHash, active.channelId);
         if (!reservation) throw new Error('GROUP sender-ratchet reservation unavailable');
         const domainBuffer = reservation.domainKeyBytes.buffer;
-        active.iframe.contentWindow.postMessage({
-          type: 'sdc-parent-command', command: 'group-sender-ratchet-grant',
-          instanceId: active.instanceId, frameAuthToken: active.frameAuthToken,
-          requestId, domainKey: domainBuffer,
-          generation: reservation.generation, epoch: reservation.epoch, n: reservation.n, deviceId: reservation.deviceId,
-        }, '*', [domainBuffer]);
+        const { generation, epoch, n, deviceId } = reservation;
+        active.groupSenderReservation = { requestId, keyHash, generation, epoch, n, deviceId };
+        if (!this.postAuthenticatedFrameCommand(active, 'group-sender-ratchet-grant',
+          { requestId, domainKey: domainBuffer, generation, epoch, n, deviceId }, [domainBuffer]))
+          throw new Error('Secure Input is no longer available');
       } catch (error) {
-        active.iframe?.contentWindow?.postMessage?.({
-          type: 'sdc-parent-command', command: 'group-sender-ratchet-denied',
-          instanceId: active.instanceId, frameAuthToken: active.frameAuthToken,
-          requestId, message: error?.message || String(error),
-        }, '*');
+        this.postAuthenticatedFrameCommand(active, 'group-sender-ratchet-denied', { requestId, message: error?.message || String(error) });
       }
       return;
     },
@@ -63572,6 +63616,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         );
         return;
       }
+      let signedTransport = '';
       try {
         if (active.textCryptoProtocol === 3) {
           const expectedGroupFileEnvelope = active.outboxItem?.direct === true
@@ -63582,6 +63627,15 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             : expectedGroupFileEnvelope;
           if (expectedGroupFileEnvelope !== usedGroupFileEnvelope && withoutFileList !== usedGroupFileEnvelope) {
             throw new Error('Secure Input GROUP attachment metadata changed before SDC3 ciphertext submission');
+          }
+          this.syncGroupSenderRatchetMode(active);
+          const reservation = active.groupSenderReservation;
+          active.groupSenderReservation = null;
+          if (active.groupSenderRatchetEnabled) {
+            if (!reservation || data.groupSenderRatchetRequestId !== reservation.requestId || reservation.keyHash !== active.keyHash)
+              throw new Error('The GROUP key was updated meanwhile; try again');
+            signedTransport = await signGroupSenderRatchetTransport(reservation.keyHash, active.channelId,
+              String(Discord.getCurrentUser()?.id || ''), reservation, data.transport);
           }
         }
         this.log(
@@ -63604,7 +63658,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
               'sandbox-iframe'
           }
         );
-        const readyTransport = String(data.transport || '');
+        const readyTransport = signedTransport || String(data.transport || '');
         if (active.textCryptoProtocol === 3 &&
             this.countSecureTextCharacters(readyTransport) > this.getDiscordMessageContentLimit()) {
           if (active.outboxItem?.direct !== true && this.hasPendingNativeAttachmentState())
@@ -63650,11 +63704,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           {
             channelId:
               active.channelId,
-            ...sdcDiscordSendFailureDetails(error),
+            ...this.secureSendFailureDetails(error),
           }
         );
         this.toast(
-          'SDC Secure Input : envoi chiffré impossible. Le brouillon sécurisé est conservé.',
+          SdcUiI18n.pick('Encrypted message not sent; its text is kept. ', 'Message chiffré non envoyé ; son texte est conservé. ') +
+            this.secureSendFailureDetails(error).reason,
           'error'
         );
       }
@@ -66788,6 +66843,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       for (const item of active.outboxItems?.values?.() || []) {
         if (item.admitted) continue;
         item.admitted = true;
+        this.syncGroupSenderRatchetMode?.(active);
         this.postAuthenticatedFrameCommand(active, 'outbox-admitted', { itemId: item.id, direct: item.direct, groupEnvelope: item.groupEnvelope });
       }
     },
