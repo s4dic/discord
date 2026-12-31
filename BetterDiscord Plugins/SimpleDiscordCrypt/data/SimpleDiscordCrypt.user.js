@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.8.3
+// @version      1.7.8.4
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -9,18 +9,17 @@
 // @updateURL    https://raw.githubusercontent.com/s4dic/discord/refs/heads/main/BetterDiscord%20Plugins/SimpleDiscordCrypt/SimpleDiscordCryptLoader.plugin.js
 // ==/UserScript==
 
-
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.17';
+    window.SdcRuntimeBuild = () => 'v70.26.18';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.17] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.18] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.75';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.76';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -1246,7 +1245,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       ['certificat/prekey historique signé · cache public uniquement', 'signed historical certificate/prekey · public cache only'], ['annonce de périphérique signée', 'signed device announcement'], ['aucune réactivation', 'no reactivation'], ['cache device/prekey reconstruit sans hot-add', 'device/prekey cache rebuilt without hot-add'], ['registre de périphériques mis à jour', 'device registry updated'], ['identité ancienne déjà remplacée par un état authentifié plus récent', 'old identity already superseded by a newer authenticated state'],
       ['prekey ML-KEM historique signé · cache public uniquement', 'signed historical ML-KEM prekey · public cache only'], ['capacité HYBRID par appareil authentifiée', 'authenticated per-device HYBRID capability'], ['aucun état Real-Vault chargé', 'no Real-Vault state loaded'], ['capacité conservée comme historique mais inutilisable', 'capability retained as history but unusable'], ['capacité HYBRID sticky liée au deviceId', 'sticky HYBRID capability bound to deviceId'], ['ancienne identité superseded', 'old identity superseded'], ['identité de compte pas encore épinglée · aucun état PQ accepté avant authentification', 'account identity not pinned yet · no PQ state accepted before authentication'], ['capacité SDC4Q historique signée', 'signed historical SDC4Q capability'], ['support offline HYBRID SDC4Q authentifié par device', 'authenticated per-device HYBRID SDC4Q offline support'], ['migration SDC4Q autorisée pour ce device uniquement', 'SDC4Q migration allowed for this device only'],
       ['récupération privée d’une clé exacte', 'private recovery of an exact key'], ['réponse autorisée envoyée', 'authorized response sent'], ['aucune clé exposée', 'no key exposed'], ['paquet de synchronisation signé', 'signed synchronization packet'], ['clé manquante récupérée depuis une installation autorisée', 'missing key recovered from an authorized installation'], ['paquet ciblé vers un autre appareil ou déjà satisfait · aucune clé appliquée localement', 'packet targeted to another device or already satisfied · no key applied locally'], ['révocation signée', 'signed revocation'], ['appareil exclu des destinataires actifs', 'device excluded from active recipients'],
-      ['demande historique non rejouée', 'historical request not replayed'], ['demande de clé exacte envoyée', 'exact key request sent'], ['demande de clé exacte reçue', 'exact key request received'], ['aucune clé correspondante disponible', 'no matching key available'], ['pair précédemment refusé', 'previously denied peer'], ['aucune clé partagée', 'no key shared'], ['réponse de partage protégée envoyée', 'protected sharing response sent'], ['partage historique non rejoué', 'historical share not replayed'], ['paquet de partage authentifié envoyé', 'authenticated sharing packet sent'], ['authentification du partage en cours', 'share authentication in progress'], ['aucun secret de clé exposé', 'no key secret exposed'], ['clé non enregistrée', 'key not stored'], ['clé authentifiée et enregistrée', 'key authenticated and stored'], ['clé signée par son identité et enregistrée', 'key signed by its identity and stored'], ['signature d’identité absente ou invalide · clé non enregistrée', 'identity signature missing or invalid · key not stored'], ['clé authentifiée et enregistrée · sans signature (ancien SDC)', 'key authenticated and stored · unsigned (older SDC)'], ['authentification ou contexte invalide', 'invalid authentication or context'], ['seul KEY SHARE v3 authentifié est accepté', 'only authenticated KEY SHARE v3 is accepted'],
+      ['réponse déjà envoyée', 'answer already sent'], ['demande historique non rejouée', 'historical request not replayed'], ['demande de clé exacte envoyée', 'exact key request sent'], ['demande de clé exacte reçue', 'exact key request received'], ['aucune clé correspondante disponible', 'no matching key available'], ['pair précédemment refusé', 'previously denied peer'], ['aucune clé partagée', 'no key shared'], ['réponse de partage protégée envoyée', 'protected sharing response sent'], ['partage historique non rejoué', 'historical share not replayed'], ['paquet de partage authentifié envoyé', 'authenticated sharing packet sent'], ['authentification du partage en cours', 'share authentication in progress'], ['aucun secret de clé exposé', 'no key secret exposed'], ['clé non enregistrée', 'key not stored'], ['clé authentifiée et enregistrée', 'key authenticated and stored'], ['clé signée par son identité et enregistrée', 'key signed by its identity and stored'], ['signature d’identité absente ou invalide · clé non enregistrée', 'identity signature missing or invalid · key not stored'], ['clé authentifiée et enregistrée · sans signature (ancien SDC)', 'key authenticated and stored · unsigned (older SDC)'], ['authentification ou contexte invalide', 'invalid authentication or context'], ['seul KEY SHARE v3 authentifié est accepté', 'only authenticated KEY SHARE v3 is accepted'],
       ['anti-replay : contrôle éphémère historique non rejoué', 'anti-replay: historical ephemeral control not replayed'], ['enveloppe/contexte invalide', 'invalid envelope/context'],
     ];
     const makeMaps = (pairs) => {
@@ -6442,7 +6441,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   const SDC_BURST_HUMAN_ALLOWANCE = 24;
   const SDC_BURST_UNATTENDED_WINDOW_MS = 60 * 1000;
   const SDC_BURST_UNATTENDED_PER_CHANNEL = 6;
-  const SDC_BURST_AUTOMATIC_INTENT_SOURCES = new Set(['whitelisted-kex-response', 'pq-first-epoch-ack']);
+  const SDC_BURST_AUTOMATIC_INTENT_SOURCES = new Set(['whitelisted-kex-response', 'pq-first-epoch-ack', 'automatic-group-key-answer']);
   const SDC_BURST_UNATTENDED_GLOBAL = 15;
   const SdcOutboundBurstGuard = {
     human: new Map(),
@@ -23186,7 +23185,10 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       }
       return existing;
     }
-    if (existing && Number(existing.generation) === Number(share.g) && Number(share.e) < Number(existing.epoch)) return existing;
+    const older = !!existing && Number(existing.generation) === Number(share.g) && Number(share.e) < Number(existing.epoch);
+    const archived = older && String(source || '').startsWith('recovered-from-dm-history:') &&
+      !(existing.retiredEpochs || []).some((row) => Number(row?.epoch) === Number(share.e));
+    if (older && !archived) return existing;
     const root = Utils.Base64urlToBytes(String(share.r));
     if (root.byteLength !== 32) throw new Error('GROUP sender-ratchet bootstrap root length is invalid');
     const chains = {};
@@ -23199,11 +23201,23 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             ck: Utils.BytesToBase64url(ck), n: 0,
             skipped: {}, history: {},
             updatedAt: Date.now(),
+            ...(archived ? { recovered: true } : {}),
           };
         } finally { try { ck.fill(0); } catch (_) {} }
       }
     } finally { try { root.fill(0); } catch (_) {} }
     const retired = Array.isArray(existing?.retiredEpochs) ? existing.retiredEpochs.slice() : [];
+    if (archived) {
+      retired.push(cloneGroupSenderRatchetEpochForRetention({
+        version: 1, generation: Number(share.g), epoch: Number(share.e), participants, chains,
+        legacyCutoffAt: Number(activationContext?.legacyCutoffAt || 0),
+        signed, ...(signed ? { signingPublicKeys: signingMaps.publicKeys } : {}),
+      }));
+      existing.retiredEpochs = retired.filter(Boolean).sort((a, b) => Number(b.epoch) - Number(a.epoch)).slice(0, SDC_GROUP_SENDER_RATCHET_RETIRED_EPOCHS);
+      Utils.dbChanged = true;
+      await Utils.SaveDb();
+      return existing;
+    }
     const previous = cloneGroupSenderRatchetEpochForRetention(existing);
     if (previous) { retired.unshift(previous); }
     const serverCutoffAt = Number(activationContext?.legacyCutoffAt || 0);
@@ -23839,7 +23853,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     return out.sort((a,b) => a.name.localeCompare(b.name));
   }
-  async function distributeGroupKeyToVerifiedPeers(keyHash, userIds) {
+  async function distributeGroupKeyToVerifiedPeers(keyHash, userIds, { channelId = '', source = 'manual-group-distribution' } = {}) {
     const keyObj = DataBase?.keys?.[keyHash];
     if (!keyObj || keyObj.t !== 1) throw new Error('Selected key is not a GROUP key');
     const selected = Array.from(new Set((userIds || []).map(String))).filter((id) => /^[0-9]{1,32}$/.test(id));
@@ -23869,7 +23883,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         }
         const sendResult = await Utils.ShareKey(keyHash, dmChannelId, null, Discord.getUser(userId) || { id:userId }, null, {
           directVerifiedGroupDistribution: true,
-          userIntent: createSdcControlUserIntent(dmChannelId, 'manual-group-distribution'),
+          userIntent: createSdcControlUserIntent(dmChannelId, source),
           groupSenderRatchetShare: groupSenderRatchetShareForAccount(senderRatchetShare, userId),
         });
         const messageId = sendResult?.id ? String(sendResult.id) : null;
@@ -23887,11 +23901,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         result.senderRatchet = { activated: false, reason: 'missing-server-acceptance-boundary', generation: Number(senderRatchetShare.g), epoch: Number(senderRatchetShare.e) };
         return result;
       }
+      const grantChannelId = String(channelId || Cache.channelId || Discord.getChannelId?.() || '');
       try {
         result.ownDeviceGrants = await relayGroupSenderRatchetShareToOwnDevices(
           keyHash, groupSenderRatchetShareForAccount(senderRatchetShare, String(Discord.getCurrentUser()?.id || '')),
-          String(Cache.channelId || Discord.getChannelId?.() || ''), 'local-distributor',
-          createSdcControlUserIntent(String(Cache.channelId || Discord.getChannelId?.() || ''), 'manual-group-sibling-distribution')
+          grantChannelId, 'local-distributor',
+          createSdcControlUserIntent(grantChannelId, channelId ? source : 'manual-group-sibling-distribution')
         );
       } catch (grantError) {
         result.failed.push({ userId: null, error: `own-device sender-ratchet grants: ${String(grantError?.message || grantError)}` });
@@ -33495,7 +33510,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       PrivateKeyRecoveryStats.privateRequestsDeduplicated++;
       return PendingPrivateExactKeyRequests.get(dedupKey).requestId;
     }
+    if (groupKeyRequestTooSoon(sourceChannel, canonicalScoped, peerId)) {
+      PrivateKeyRecoveryStats.privateRequestsDeduplicated++;
+      return null;
+    }
     const requestId = Utils.BytesToBase64url(Utils.GetRandomBytes(16));
+    setGroupKeyRequestedAt(sourceChannel, canonicalScoped, peerId, Date.now());
     PendingPrivateExactKeyRequests.set(dedupKey, {
       requestId,
       createdAt: Date.now(),
@@ -33526,6 +33546,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       return requestId;
     } catch (error) {
       PendingPrivateExactKeyRequests.delete(dedupKey);
+      setGroupKeyRequestedAt(sourceChannel, canonicalScoped, peerId, 0);
       PrivateKeyRecoveryStats.privateRequestsFailed++;
       PrivateKeyRecoveryStats.last = { at: new Date().toISOString(), sourceChannel, dmChannelId, peerId, source: String(source), result: 'SEND_FAILED' };
       throw error;
@@ -44284,6 +44305,19 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           renderSdcVisualCryptoControl(message, 'Partage de clé', 'KEY REQUEST ignorée', { bucket: 'keyshare', status: 'warning', direction: 'reçu', detail: 'pair précédemment refusé' });
           return true;
         }
+        const requestContext = requestedKeyScope === 'V3'
+          ? { requestedKeyScope: 'V3', requestedKey: requestedReference, requestedChannel }
+          : null;
+        const automatic = requestContext && requestedKey.t === 1
+          ? await answerGroupKeyRequestAutomatically(message, keyHash, String(requestedChannel), requestContext)
+          : null;
+        if (automatic) {
+          renderSdcVisualCryptoControl(message, 'Partage de clé', 'KEY REQUEST autorisée', {
+            bucket: 'keyshare', status: 'success', direction: 'reçu',
+            detail: automatic === 'sent' ? 'réponse de partage protégée envoyée' : 'réponse déjà envoyée',
+          });
+          return true;
+        }
         const allowShare = await PopupManager.NewPromise(
           `Allow ${requesterName}${requesterDiscriminator} to receive key "${requestedDescriptor}"?`,
           true
@@ -44302,22 +44336,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           renderSdcVisualCryptoControl(message, 'Partage de clé', 'KEY REQUEST refusée', { bucket: 'keyshare', status: 'rejected', direction: 'reçu', detail: 'aucune clé partagée' });
           return true;
         }
-        await Utils.ShareKey(
-          keyHash,
-          message.channel_id,
-          null,
-          message.author,
-          requestedKeyScope === 'V3'
-            ? {
-                requestedKeyScope:
-                  'V3',
-                requestedKey:
-                  requestedReference,
-                requestedChannel:
-                  requestedChannel
-              }
-            : null
-        );
+        if (requestContext && requestedKey.t === 1)
+          await sendRequestedGroupKey(message, keyHash, String(requestedChannel), requestContext, 'accepted-group-key-request');
+        else await Utils.ShareKey(keyHash, message.channel_id, null, message.author, requestContext);
         renderSdcVisualCryptoControl(message, 'Partage de clé', 'KEY REQUEST autorisée', {
           bucket: 'keyshare',
           status: 'success',
@@ -44325,6 +44346,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           detail: 'réponse de partage protégée envoyée',
         });
       } catch (e) {
+        console.warn('[SDC][GROUP-RECOVERY][v70.26.18] key request not answered: ' + String(e?.message || e));
+        SecureComposer.toast(SdcUiI18n.pick('A contact asked for a key and it could not be sent: ', 'Un contact a demandé une clé et elle n’a pas pu partir : ') + String(e?.message || e), 'error');
         return SYSTEM_MESSAGE_BREAK;
       }
     }
@@ -44394,6 +44417,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       if (outerProtocol === '3') {
         const keyShareDirection = sdcVisualControlDirection(message, oldMessage);
         if (oldMessage) {
+          noteOwnKeyShareSeen(message);
           renderSdcVisualCryptoControl(message, 'Partage de clé', 'KEY SHARE', {
             bucket: 'keyshare',
             direction: keyShareDirection,
@@ -44564,8 +44588,11 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             delete keyExchangeWhitelist[actualSenderId];
             return true;
           }
-          message.content = `💻 ${senderName}${senderDiscriminator} wants to share key "${keyDescriptor}" — waiting for your confirmation…`;
-          const acceptSharedKey = await PopupManager.NewPromise(
+          const automatic = keyType === 1 && keyShareSignatureState === 'signed'
+            ? await automaticGroupKeyShareReason(actualSenderId, actualChannelId, sharedKey, groupSenderRatchetShare != null)
+            : null;
+          if (!automatic) message.content = `💻 ${senderName}${senderDiscriminator} wants to share key "${keyDescriptor}" — waiting for your confirmation…`;
+          const acceptSharedKey = !!automatic || await PopupManager.NewPromise(
             `Accept shared key "${keyDescriptor}" from ${senderName}${senderDiscriminator}?` +
               (keyType === 1 ? `\n\nSender identity: ${senderIdentityLabel}` : ''),
             true
@@ -44637,7 +44664,9 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
           if (keyType === 1) {
             const trustedKey =
               DataBase.trustedKeys != null && !!DataBase.trustedKeys[keyRef[1]];
-            for (const targetChannelId of share.key.sharedChannels) {
+            const targetChannels = !automatic ? share.key.sharedChannels
+              : automatic.kind === 'requested' && DataBase.channels[automatic.channelId] == null ? [automatic.channelId] : [];
+            for (const targetChannelId of targetChannels) {
               const targetConfig = DataBase.channels[targetChannelId];
               if (targetConfig == null) {
                 const created = Utils.NewChannelConfig(targetChannelId, sharedKeyHash);
@@ -44662,6 +44691,14 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
             }
           }
           decryptWaitingMessages(sharedKeyHash);
+          if (keyType === 1) await decryptMessagesWaitingForGroupKey(sharedKeyHash);
+          if (automatic?.kind === 'requested') {
+            setGroupKeyRequestedAt(automatic.channelId, automatic.scopedId, actualSenderId, 0);
+            const database = DataBase;
+            offerRecoveredGroupKey(automatic.channelId, sharedKeyHash, Utils.FormatDescriptor(storedDescriptor), () => {
+              if (DataBase !== database || DuressRuntime.active) throw new Error('SDC was locked or the account changed');
+            }).catch((error) => console.warn('[SDC][GROUP-RECOVERY][v70.26.18] ' + String(error?.message || error)));
+          }
           renderSdcVisualCryptoControl(message, 'Partage de clé', keyTypeName === 'GROUP' ? 'GROUP KEY reçue' : 'KEY SHARE reçue', { bucket: 'keyshare', status: 'success', direction: 'reçu', detail: keyShareSignatureState === 'signed' ? 'clé signée par son identité et enregistrée' : 'clé authentifiée et enregistrée · sans signature (ancien SDC)' });
           return true;
         } catch (error) {
@@ -44703,9 +44740,16 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const fresh = Array.from(rows.keys()).filter((id) => !MissingGroupKeyNotices.has(`${channelId}|${id}`));
     if (!fresh.length) return false;
     for (const id of fresh) MissingGroupKeyNotices.add(`${channelId}|${id}`);
-    const count = Array.from(rows.values()).reduce((sum, info) => sum + info.count, 0);
+    await requestMissingGroupKeysAutomatically(channelId, new Map(fresh.map((id) => [id, rows.get(id)])));
+    const left = missingGroupKeyRows(channelId);
+    if (!fresh.some((id) => left.has(id)) || !DataBase || DuressRuntime.active || groupKeyRecoveryRunning ||
+        String(Cache.channelId || '') !== channelId) return false;
+    const count = Array.from(left.values()).reduce((sum, info) => sum + info.count, 0);
     const database = DataBase, databaseKey = Cache.dbKey;
-    const accepted = await PopupManager.NewPromise(SdcUiI18n.pick(
+    const held = await Promise.all(Array.from(left.keys()).map((id) => Utils.GetKeyByScopedId(id, channelId, [])));
+    const accepted = await PopupManager.NewPromise(held.every(Boolean) ? SdcUiI18n.pick(
+      `The key was received. ${count} message(s) were written before it and need an older share. Search for it in your private conversations? Nothing is sent. You can also do it later: SDC menu › Recover a missing key.`,
+      `La clé est reçue. ${count} message(s) ont été écrits avant et demandent un partage plus ancien. Le chercher dans tes conversations privées ? Rien n’est envoyé. Tu peux aussi le faire plus tard : menu SDC › Retrouver une clé manquante.`) : SdcUiI18n.pick(
       `${count} message(s) of this group use a key this device does not have. Search for it in your private conversations? Nothing is sent. You can also do it later: SDC menu › Recover a missing key.`,
       `${count} message(s) de ce groupe utilisent une clé que cet appareil n’a pas. La chercher dans tes conversations privées ? Rien n’est envoyé. Tu peux aussi le faire plus tard : menu SDC › Retrouver une clé manquante.`), true);
     if (!accepted || DataBase !== database || Cache.dbKey !== databaseKey) return false;
@@ -44889,7 +44933,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     await Utils.SaveDb();
     return keyHash;
   }
-  async function decryptRecoveredGroupMessages(scopedId) {
+  async function decryptRecoveredGroupMessages(scopedId, keepUnreadable = false) {
     const waiting = keywaitingMessages[scopedId] || [];
     delete keywaitingMessages[scopedId];
     const readable = new Set();
@@ -44903,6 +44947,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         console.warn('[SDC][GROUP-RECOVERY][v70.26.13] message still unreadable: ' + String(error?.message || error));
       }
     }
+    const left = keepUnreadable ? waiting.filter(([message]) => !readable.has(String(message.id))).slice(-256) : [];
+    if (left.length) keywaitingMessages[scopedId] = left;
     return readable.size;
   }
   async function recoverMissingGroupKeys(requestedChannelId = Cache.channelId) {
@@ -45005,6 +45051,159 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       SecureComposer.toast(SdcUiI18n.pick(
         'Before writing here: SDC menu › Group identity trust › Distribute privately (this device is not in the last distribution).',
         'Avant d’écrire ici : menu SDC › Confiance d’identité du groupe › Distribuer en privé (cet appareil n’est pas dans la dernière distribution).'), 'error');
+  }
+  const SDC_GROUP_KEY_REQUESTS_DB_FIELD = 'groupKeyRequests';
+  const SDC_GROUP_KEY_REQUESTS_LIMIT = 128;
+  const SDC_GROUP_KEY_REQUEST_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+  const SDC_GROUP_KEY_REQUEST_INTERVAL_MS = 5 * 60 * 1000;
+  const SDC_GROUP_KEY_ANSWER_INTERVAL_MS = 4 * 60 * 1000;
+  const SDC_GROUP_KEY_REQUEST_WAIT_S = 30;
+  const SDC_GROUP_KEY_REQUEST_MAX_AUTHORS = 2;
+  const SDC_GROUP_KEY_ANSWER_DEVICE_STEP_MS = 8000;
+  const GroupKeyAnswersAt = new Map();
+  const OwnKeyShareSeenAt = new Map();
+  let groupKeyAnswerTail = Promise.resolve();
+  function automaticGroupKeyDm(peerId) {
+    const id = String(peerId || '');
+    if (!/^[0-9]{1,32}$/.test(id) || id === String(Discord.getCurrentUser()?.id || '') || IsDeniedKeyPeer(id) ||
+        !isGroupDistributionIdentityEligibleRecord(getPeerIdentityRecord(id))) return '';
+    const dmChannelId = String(Discord.getDMFromUserId?.(id) || '');
+    const dmConfig = dmChannelId ? Utils.GetChannelConfig(dmChannelId) : null;
+    return Discord.getChannel(dmChannelId)?.type === 1 && dmConfig?.k && dmConfig.cryptoProtocol === 3 ? dmChannelId : '';
+  }
+  function groupKeyRequestedAt(channelId, scopedId, peerId) {
+    return Number(DataBase?.[SDC_GROUP_KEY_REQUESTS_DB_FIELD]?.[`${channelId}|${scopedId}|${peerId}`] || 0);
+  }
+  function setGroupKeyRequestedAt(channelId, scopedId, peerId, at) {
+    const oldest = Date.now() - SDC_GROUP_KEY_REQUEST_MAX_AGE_MS;
+    const entries = Object.entries(DataBase[SDC_GROUP_KEY_REQUESTS_DB_FIELD] || {})
+      .filter(([id, time]) => id !== `${channelId}|${scopedId}|${peerId}` && Number(time) > oldest);
+    if (at) entries.push([`${channelId}|${scopedId}|${peerId}`, at]);
+    DataBase[SDC_GROUP_KEY_REQUESTS_DB_FIELD] = Object.fromEntries(entries.slice(-SDC_GROUP_KEY_REQUESTS_LIMIT));
+    Utils.dbChanged = true;
+  }
+  function groupKeyRequestTooSoon(channelId, scopedId, peerId, now = Date.now()) {
+    if (now - groupKeyRequestedAt(channelId, scopedId, peerId) < SDC_GROUP_KEY_REQUEST_INTERVAL_MS) return true;
+    return Object.entries(DataBase?.[SDC_GROUP_KEY_REQUESTS_DB_FIELD] || {}).some(([id, at]) =>
+      id.startsWith(`${channelId}|${scopedId}|`) && now - Number(at) < SDC_GROUP_KEY_REQUEST_WAIT_S * 1000);
+  }
+  async function requestMissingGroupKeysAutomatically(channelId, rows) {
+    const database = DataBase, databaseKey = Cache.dbKey;
+    const same = () => DataBase === database && Cache.dbKey === databaseKey && !DuressRuntime.active;
+    for (const [scopedId, info] of rows) {
+      const authors = Array.from(info.authors).filter((id) => automaticGroupKeyDm(id)).sort().slice(0, SDC_GROUP_KEY_REQUEST_MAX_AUTHORS);
+      for (const peerId of authors) {
+        if (await Utils.GetKeyByScopedId(scopedId, channelId, [])) break;
+        try { await sendPrivateExactKeyRequest(channelId, scopedId, peerId, 'group-opened'); }
+        catch (error) {
+          console.warn('[SDC][GROUP-RECOVERY][v70.26.18] automatic key request not sent: ' + String(error?.message || error));
+          break;
+        }
+        for (let second = 0; second < SDC_GROUP_KEY_REQUEST_WAIT_S; second++) {
+          if (!same()) return;
+          if (Date.now() - groupKeyRequestedAt(channelId, scopedId, peerId) > SDC_GROUP_KEY_REQUEST_WAIT_S * 1000) break;
+          if (await Utils.GetKeyByScopedId(scopedId, channelId, [])) break;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        if (!same()) return;
+      }
+    }
+  }
+  async function automaticGroupKeyShareReason(senderId, dmChannelId, keyBytes, renewsSenderKeys) {
+    if (DuressRuntime.active || DataBase.isSecondary || automaticGroupKeyDm(senderId) !== String(dmChannelId)) return null;
+    const key = await Utils.AesImportKey(keyBytes.slice());
+    const oldest = Date.now() - SDC_GROUP_KEY_REQUEST_MAX_AGE_MS;
+    for (const [id, at] of Object.entries(DataBase[SDC_GROUP_KEY_REQUESTS_DB_FIELD] || {})) {
+      const [channelId, scopedId, peerId] = id.split('|');
+      if (peerId !== String(senderId) || Number(at) <= oldest) continue;
+      if (Utils.BytesToBase64(await Utils.GetV3ScopedKeyId(key, channelId)) === scopedId) return { kind: 'requested', channelId, scopedId };
+    }
+    const keyHash = Utils.BytesToBase64(await Utils.Sha512_128(keyBytes));
+    const snapshot = getGroupIdentityHolderMap(DataBase.keys?.[keyHash], false)?.[String(senderId)];
+    if (renewsSenderKeys && snapshot && describeGroupHolderTrust(String(senderId), snapshot).status === IDENTITY_TRUST.VERIFIED &&
+        groupSenderRatchetSharedChannels(keyHash).length) return { kind: 'renewed' };
+    return null;
+  }
+  async function decryptMessagesWaitingForGroupKey(keyHash) {
+    const key = await Utils.GetKeyByHash(keyHash);
+    if (!key) return 0;
+    let readable = 0;
+    for (const [scopedId, waiting] of Object.entries(keywaitingMessages)) {
+      const channelId = String(waiting?.[0]?.[0]?.channel_id || '');
+      if (channelId && Utils.BytesToBase64(await Utils.GetV3ScopedKeyId(key, channelId)) === scopedId)
+        readable += await decryptRecoveredGroupMessages(scopedId, true);
+    }
+    return readable;
+  }
+  function noteOwnKeyShareSeen(message) {
+    if (String(message?.author?.id || '') !== String(Discord.getCurrentUser()?.id || '')) return;
+    const at = Number(sdc3DiscordSnowflakeTimestampMs(message.id) || 0), id = String(message.channel_id);
+    if (at > Number(OwnKeyShareSeenAt.get(id) || 0)) OwnKeyShareSeenAt.set(id, at);
+  }
+  function groupKeyRequestAllowed(message, keyHash, groupChannelId) {
+    const requesterId = String(message?.author?.id || '');
+    if (DuressRuntime.active || !DataBase || DataBase.isSecondary || DataBase.keys?.[keyHash]?.t !== 1) return false;
+    if (!['online', 'idle', 'dnd'].includes(sdcLocalControlPresence())) return false;
+    const at = Number(sdc3DiscordSnowflakeTimestampMs(message?.id) || 0);
+    if (!at || Date.now() - at > SDC_GROUP_KEY_REQUEST_MAX_AGE_MS) return false;
+    const dmChannelId = automaticGroupKeyDm(requesterId);
+    if (!dmChannelId || dmChannelId !== String(message.channel_id)) return false;
+    const channel = Discord.getChannel(String(groupChannelId));
+    if (!channel || channel.type === 1 || String(DataBase.channels?.[groupChannelId]?.k || '') !== String(keyHash)) return false;
+    const groupDm = Number(channel.type) === 3;
+    if (groupDm && !(channel.recipients || []).map(String).includes(requesterId)) return false;
+    const snapshot = getGroupIdentityHolderMap(DataBase.keys[keyHash], false)?.[requesterId];
+    return snapshot ? describeGroupHolderTrust(requesterId, snapshot).status === IDENTITY_TRUST.VERIFIED : groupDm;
+  }
+  function groupKeyDistributionBlockers(keyHash, requesterId) {
+    const holders = Object.keys(getGroupIdentityHolderMap(DataBase.keys?.[keyHash], false) || {});
+    const hasDevice = (id) => { try { return groupSenderRatchetActiveDeviceIds(id).length > 0; } catch (_) { return false; } };
+    return Array.from(new Set([String(requesterId), ...holders])).filter((id) =>
+      id !== String(Discord.getCurrentUser()?.id || '') &&
+      (id === String(requesterId) || isGroupDistributionIdentityEligibleRecord(getPeerIdentityRecord(id))) &&
+      (!automaticGroupKeyDm(id) || !hasDevice(id)));
+  }
+  function groupKeyNeedsDistribution(keyHash) {
+    return !!getGroupSenderRatchetMeta(keyHash) || Number(DataBase.keys?.[keyHash]?.groupSenderRatchetPendingEpoch || 0) > 0;
+  }
+  async function sendRequestedGroupKey(message, keyHash, groupChannelId, requestContext, source) {
+    const requesterId = String(message.author.id), dmChannelId = String(message.channel_id);
+    if (!groupKeyNeedsDistribution(keyHash)) {
+      await Utils.ShareKey(keyHash, dmChannelId, null, message.author, requestContext,
+        { userIntent: createSdcControlUserIntent(dmChannelId, source) });
+      return;
+    }
+    const blockers = groupKeyDistributionBlockers(keyHash, requesterId);
+    if (blockers.length) throw new Error('GROUP key not distributed: identity, private key exchange or up-to-date device missing for ' +
+      blockers.map((id) => safeDiscordPeerPresentationLabel(Discord.getUser(id), id)).join(', '));
+    const result = await distributeGroupKeyToVerifiedPeers(keyHash, [requesterId], { channelId: String(groupChannelId), source });
+    for (const row of result.sent) GroupKeyAnswersAt.set(`${keyHash}|${row.userId}`, Date.now());
+    if (!result.senderRatchet?.activated) throw new Error('GROUP key distribution incomplete: ' +
+      (result.failed.map((row) => row.error).concat(result.skipped.map((row) => row.reason)).join(' · ') || String(result.senderRatchet?.reason || 'unknown')));
+  }
+  function answerGroupKeyRequestAutomatically(message, keyHash, groupChannelId, requestContext) {
+    const run = async () => {
+      const requesterId = String(message.author.id), slot = `${keyHash}|${requesterId}`;
+      const allowed = () => groupKeyRequestAllowed(message, keyHash, groupChannelId) &&
+        !(groupKeyNeedsDistribution(keyHash) && groupKeyDistributionBlockers(keyHash, requesterId).length);
+      if (!allowed()) return null;
+      if (Date.now() - Number(GroupKeyAnswersAt.get(slot) || 0) < SDC_GROUP_KEY_ANSWER_INTERVAL_MS) return 'recent';
+      const local = await ensureLocalDeviceIdentity();
+      const rank = groupSenderRatchetActiveDeviceIds(String(Discord.getCurrentUser().id), local).indexOf(String(local.deviceId));
+      if (rank < 0) return null;
+      if (rank) await new Promise((resolve) => setTimeout(resolve, Math.min(rank, 5) * SDC_GROUP_KEY_ANSWER_DEVICE_STEP_MS));
+      const askedAt = Number(sdc3DiscordSnowflakeTimestampMs(message.id) || 0);
+      if (Number(OwnKeyShareSeenAt.get(String(message.channel_id)) || 0) >= askedAt) return 'other-device';
+      if (!allowed()) return null;
+      GroupKeyAnswersAt.set(slot, Date.now());
+      while (GroupKeyAnswersAt.size > 256) GroupKeyAnswersAt.delete(GroupKeyAnswersAt.keys().next().value);
+      await sendRequestedGroupKey(message, keyHash, groupChannelId, requestContext, 'automatic-group-key-answer');
+      console.log('[SDC][GROUP-RECOVERY][v70.26.18] GROUP key given automatically to a verified contact');
+      return 'sent';
+    };
+    const result = groupKeyAnswerTail.then(run);
+    groupKeyAnswerTail = result.catch(() => {});
+    return result;
   }
   const SdcSystemControlQueues = new Map();
   const SdcSystemControlQueueStats = { queued: 0, completed: 0, failed: 0, maxDepth: 0, perChannelDepth: new Map() };
