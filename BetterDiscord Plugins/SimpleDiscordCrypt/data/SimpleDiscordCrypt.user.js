@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpleDiscordCryptV2
 // @namespace    https://github.com/s4dic/discord/tree/main/BetterDiscord%20Plugins/SimpleDiscordCrypt
-// @version      1.7.8.4
+// @version      1.7.8.5
 // @description  SimpleDiscordCrypt 2026 – Now with all features working as intended
 // @author       Sleek, original by An0
 // @license      LGPLv3 - https://www.gnu.org/licenses/lgpl-3.0.txt
@@ -12,14 +12,14 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.18';
+    window.SdcRuntimeBuild = () => 'v70.26.19';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.18] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.19] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.76';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.77';
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -1239,7 +1239,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       ['un autre appareil a répondu ; échange déjà finalisé', 'another device responded; exchange already finalized'], ['anti-replay ; aucun état modifié', 'anti-replay; no state changed'], ['réponse concurrente d’un autre appareil ; gagnant inchangé', 'concurrent response from another device; winner unchanged'],
       ['confirmation de possession de clé', 'proof-of-key possession confirmation'], ['clé de conversation installée', 'conversation key installed'], ['état cryptographique inchangé', 'cryptographic state unchanged'], ['finalisation de l’échange', 'exchange finalization'], ['anti-replay ; échange déjà consommé', 'anti-replay; exchange already consumed'], ['échange terminé', 'exchange complete'], ['échange non finalisé', 'exchange not finalized'],
       ['contrôle historique non rejoué', 'historical control not replayed'], ['clé personnelle protégée par le canal KEX v3', 'personal key protected by the KEX v3 channel'], ['information historique non rejouée', 'historical information not replayed'], ['carte de comparaison envoyée', 'comparison card sent'],
-      ['anti-replay : contrôle non rejoué', 'anti-replay: control not replayed'], ['négociation de session', 'session negotiation'], ['aucun état de session accepté', 'no session state accepted'], ['paramètres de session authentifiés', 'authenticated session parameters'], ['session répondeur LIVE', 'responder session LIVE'], ['preuve de disponibilité envoyée', 'readiness proof sent'], ['session non activée', 'session not activated'], ['session initiateur LIVE', 'initiator session LIVE'], ['accusé final envoyé', 'final acknowledgement sent'],
+      ['anti-replay : contrôle non rejoué', 'anti-replay: control not replayed'], ['négociation de session', 'session negotiation'], ['en attente de ton prochain message', 'waiting for your next message'], ['aucun état de session accepté', 'no session state accepted'], ['paramètres de session authentifiés', 'authenticated session parameters'], ['session répondeur LIVE', 'responder session LIVE'], ['preuve de disponibilité envoyée', 'readiness proof sent'], ['session non activée', 'session not activated'], ['session initiateur LIVE', 'initiator session LIVE'], ['accusé final envoyé', 'final acknowledgement sent'],
       ['registre de sécurité mis à jour', 'security registry updated'], ['signature d’alerte ou enrollment invalide', 'invalid alert signature or enrollment'],
       ['contrôle ML-KEM inerte', 'inert ML-KEM control'], ['rafraîchissement ML-KEM authentifié', 'authenticated ML-KEM refresh'], ['accusé ML-KEM inerte', 'inert ML-KEM acknowledgement'], ['époque PQ confirmée', 'PQ epoch confirmed'],
       ['certificat/prekey historique signé · cache public uniquement', 'signed historical certificate/prekey · public cache only'], ['annonce de périphérique signée', 'signed device announcement'], ['aucune réactivation', 'no reactivation'], ['cache device/prekey reconstruit sans hot-add', 'device/prekey cache rebuilt without hot-add'], ['registre de périphériques mis à jour', 'device registry updated'], ['identité ancienne déjà remplacée par un état authentifié plus récent', 'old identity already superseded by a newer authenticated state'],
@@ -33414,6 +33414,44 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     return ready.length;
   }
+  const SDC_RATCHET_CONTROLS_AWAITING_SEND_MAX = 32;
+  function deferRatchetControlUntilUserSend(type, message, sysmsg, info, error) {
+    if (!['SDC_AUTOMATIC_CONTROL_BUDGET_EXHAUSTED', 'SDC_INVISIBLE_AUTOMATIC_CONTROL_BLOCKED'].includes(error?.code)) return false;
+    prunePendingRatchetBootstrapHellos();
+    const waiting = Array.from(pendingRatchetBootstrapHellosAwaitingKey.entries()).filter(([, entry]) => entry.awaitingSend);
+    for (const [key] of waiting.slice(0, Math.max(0, waiting.length + 1 - SDC_RATCHET_CONTROLS_AWAITING_SEND_MAX)))
+      pendingRatchetBootstrapHellosAwaitingKey.delete(key);
+    pendingRatchetBootstrapHellosAwaitingKey.set(
+      `send:${pendingRatchetBootstrapHelloKey(message.channel_id, message.author.id, info.sessionId)}`, {
+        awaitingSend: String(type),
+        createdAt: Number(info.generatedAt),
+        channelId: String(message.channel_id),
+        senderAccountId: String(message.author.id),
+        senderDeviceId: String(info.senderDeviceId || info.deviceId || ''),
+        sessionId: String(info.sessionId),
+        message: { id: message.id || null, channel_id: String(message.channel_id), author: { id: String(message.author.id) } },
+        sysmsg: String(sysmsg),
+      });
+    console.info(`[SDC][RATCHET][v70.26.19] ${type} kept until your next message in this conversation: ${error.message}`);
+    return true;
+  }
+  async function resumeRatchetControlsAwaitingSend(channelId, userIntent) {
+    if (!sdcControlUserIntentHasBudget(channelId, userIntent)) return 0;
+    prunePendingRatchetBootstrapHellos();
+    const handlers = { HELLO: handleRatchetHello, ACCEPT: handleRatchetAccept, READY: handleRatchetReady };
+    let resumed = 0;
+    for (const [key, entry] of Array.from(pendingRatchetBootstrapHellosAwaitingKey.entries())) {
+      if (!entry.awaitingSend || entry.channelId !== String(channelId)) continue;
+      pendingRatchetBootstrapHellosAwaitingKey.delete(key);
+      rememberSdcControlExchangeIntent('ratchet', entry.sessionId, channelId, userIntent);
+      try {
+        if (await handlers[entry.awaitingSend](entry.message, entry.sysmsg, false) === true) resumed++;
+      } catch (error) {
+        console.warn(`[SDC][RATCHET][v70.26.19] kept ${entry.awaitingSend} not usable: ${String(error?.message || error)}`);
+      }
+    }
+    return resumed;
+  }
   async function requestDeviceKeySync(channelId, requestedScopedKeyId, userIntent = null) {
     if (!requestedScopedKeyId || !/^[A-Za-z0-9+/=_-]{16,64}$/.test(String(requestedScopedKeyId)))
       return null;
@@ -38042,6 +38080,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   }
   function ratchetSessionHandshakeInProgress(state) {
     if (!state || state.liveText || state.handshakeState === 'LIVE') return false;
+    if (Number(state.createdAt) > 0 && Date.now() - Number(state.createdAt) > 2 * CONFIG.timing.ratchetHandshakeTtlMs) return false;
     return state.handshakeState === 'RESPONDER_WAIT_READY' ||
       state.handshakeState === 'INITIATOR_WAIT_READY_ACK';
   }
@@ -38447,6 +38486,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
   async function startMissingRatchetV4HandshakesForActiveDevices(channelId, peerId, reason = 'automatic', userIntent = null) {
     channelId = String(channelId || '');
     peerId = String(peerId || '');
+    await resumeRatchetControlsAwaitingSend(channelId, userIntent);
     const recipientSet = resolveRatchetV4ActiveDeviceRecipientSet(channelId, peerId, false);
     const pending = Array.from(PendingRatchetHandshakes.values()).filter((entry) =>
       String(entry?.channelId || '') === channelId && String(entry?.peerId || '') === peerId
@@ -41257,8 +41297,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       });
     }
     if (findRatchetSession(info.sessionId, message.channel_id, senderId, info.deviceId)) return true;
-    assertSdcControlSendAllowed(message.channel_id,
-      sdcControlExchangeIntent('ratchet', info.sessionId, message.channel_id));
+    try {
+      assertSdcControlSendAllowed(message.channel_id, sdcControlExchangeIntent('ratchet', info.sessionId, message.channel_id));
+    } catch (error) {
+      if (deferRatchetControlUntilUserSend('HELLO', message, sysmsg, info, error)) return 'deferred';
+      throw error;
+    }
     if (isDeviceRevoked(ownId, local.deviceId))
       throw new Error('SDC4 HELLO cannot be accepted by a locally revoked device');
     const conversationKey = await ratchetCurrentConversationKeyBytes(message.channel_id);
@@ -41351,8 +41395,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     const pending = PendingRatchetHandshakes.get(String(info.sessionId));
     if (!ratchetAcceptMatchesPendingTarget(pending, info, local.deviceId))
       throw new Error('SDC4 ACCEPT pending/target binding mismatch');
-    assertSdcControlSendAllowed(message.channel_id,
-      sdcControlExchangeIntent('ratchet', info.sessionId, message.channel_id));
+    try {
+      assertSdcControlSendAllowed(message.channel_id, sdcControlExchangeIntent('ratchet', info.sessionId, message.channel_id));
+    } catch (error) {
+      if (deferRatchetControlUntilUserSend('ACCEPT', message, sysmsg, info, error)) return 'deferred';
+      throw error;
+    }
     const senderDevicePublic = Utils.Base64urlToBytes(info.senderDevicePublicKey);
     if (await deviceIdFromPublicKey(senderDevicePublic) !== info.senderDeviceId)
       throw new Error('SDC4 ACCEPT device identity mismatch');
@@ -41450,8 +41498,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     }
     const state = findRatchetSession(info.sessionId, message.channel_id, senderId, info.senderDeviceId);
     if (!state || state.handshakeState !== 'RESPONDER_WAIT_READY') throw new Error('Unknown SDC4 READY session');
-    assertSdcControlSendAllowed(message.channel_id,
-      sdcControlExchangeIntent('ratchet', info.sessionId, message.channel_id));
+    try {
+      assertSdcControlSendAllowed(message.channel_id, sdcControlExchangeIntent('ratchet', info.sessionId, message.channel_id));
+    } catch (error) {
+      if (deferRatchetControlUntilUserSend('READY', message, sysmsg, info, error)) return 'deferred';
+      throw error;
+    }
     if (info.senderDeviceId !== state.remoteDeviceId || info.recipientDeviceId !== state.localDeviceId)
       throw new Error('SDC4 READY device binding mismatch');
     if (isDeviceRevoked(senderId, state.remoteDeviceId)) throw new Error('SDC4 READY rejected from revoked device');
@@ -42514,7 +42566,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       case 'RATCHET HELLO':
         {
           try {
-            await handleRatchetHello(message, sysmsg, oldMessage);
+            if (await handleRatchetHello(message, sysmsg, oldMessage) === 'deferred') {
+              renderSdcVisualCryptoControl(message, 'SDC4 Double Ratchet', 'HELLO', {
+                bucket: 'ratchet', direction: 'reçu', status: 'progress', detail: 'en attente de ton prochain message',
+              });
+              return true;
+            }
             const direction = sdcVisualControlDirection(message, oldMessage);
             renderSdcVisualCryptoControl(message, 'SDC4 Double Ratchet', 'HELLO', {
               bucket: 'ratchet',
@@ -42535,7 +42592,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       case 'RATCHET ACCEPT':
         {
           try {
-            await handleRatchetAccept(message, sysmsg, oldMessage);
+            if (await handleRatchetAccept(message, sysmsg, oldMessage) === 'deferred') {
+              renderSdcVisualCryptoControl(message, 'SDC4 Double Ratchet', 'ACCEPT', {
+                bucket: 'ratchet', direction: 'reçu', status: 'progress', detail: 'en attente de ton prochain message',
+              });
+              return true;
+            }
             const direction = sdcVisualControlDirection(message, oldMessage);
             renderSdcVisualCryptoControl(message, 'SDC4 Double Ratchet', 'ACCEPT', {
               bucket: 'ratchet',
@@ -42556,7 +42618,12 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       case 'RATCHET READY':
         {
           try {
-            await handleRatchetReady(message, sysmsg, oldMessage);
+            if (await handleRatchetReady(message, sysmsg, oldMessage) === 'deferred') {
+              renderSdcVisualCryptoControl(message, 'SDC4 Double Ratchet', 'READY', {
+                bucket: 'ratchet', direction: 'reçu', status: 'progress', detail: 'en attente de ton prochain message',
+              });
+              return true;
+            }
             const direction = sdcVisualControlDirection(message, oldMessage);
             renderSdcVisualCryptoControl(message, 'SDC4 Double Ratchet', 'READY', {
               bucket: 'ratchet',
