@@ -12,14 +12,31 @@
 (function () {
   'use strict';
   try {
-    window.SdcRuntimeBuild = () => 'v70.26.19';
+    window.SdcRuntimeBuild = () => 'v70.26.21';
     window.SdcRuntimeFeatureMarker = () => 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA';
-    console.info('[SDC][BUILD][v70.26.19] runtime loaded', {
+    console.info('[SDC][BUILD][v70.26.21] runtime loaded', {
       feature: 'CLASSICAL_PQ_GROUP_FROZEN_V70_10_12_PASSIVE_REPLY_MEDIA',
       secureInputPqRecoveryExpected: true,
     });
   } catch (_) {}
-  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.77';
+  const SDC_PUBLIC_RELEASE_VERSION = '1.7.8.79';
+  function sdcDisplayedVersion() {
+    const valid = (value) => (/^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/.test(String(value || '')) ? String(value) : '');
+    try {
+      const managed = typeof GM_info !== 'undefined' ? valid(GM_info?.script?.version) : '';
+      if (managed) return managed;
+    } catch (_) {}
+    let text = '';
+    try { if (typeof scriptContent === 'string') text = scriptContent; } catch (_) {}
+    try {
+      if (!text && typeof data !== 'undefined' && Array.isArray(data) && data.length)
+        text = typeof data[0] === 'string' ? data.join('') : Buffer.concat(data).toString();
+    } catch (_) {}
+    const end = text.indexOf('// ==/UserScript==');
+    const header = text.startsWith('// ==UserScript==') && end > 0 ? text.slice(0, end) : '';
+    return valid(/^\/\/ @version[ \t]+(\S+)/m.exec(header)?.[1]) || SDC_PUBLIC_RELEASE_VERSION;
+  }
+  const SDC_DISPLAYED_VERSION = sdcDisplayedVersion();
   const SDC_MINIMUM_SUPPORTED_VERSION = '1.7.8.49';
   const SDC_QUIET_PQ_CONTROL_CAPABILITY_VERSION = 1;
   function normalizeSdcClientVersion(value) {
@@ -1944,8 +1961,8 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       SdcUiI18n.localizeTree(this.menuWrapper);
       const publicVersionBadge = this.menuWrapper.getElementsByClassName('SDC_PUBLIC_VERSION')[0];
       if (publicVersionBadge) {
-        publicVersionBadge.textContent = `v${SDC_PUBLIC_RELEASE_VERSION}`;
-        publicVersionBadge.title = `SDC ${SDC_PUBLIC_RELEASE_VERSION}`;
+        publicVersionBadge.textContent = `v${SDC_DISPLAYED_VERSION}`;
+        publicVersionBadge.title = `SDC ${SDC_DISPLAYED_VERSION}`;
       }
       document.body.appendChild(this.menuWrapper);
       let menu = this.menuWrapper.getElementsByClassName('SDC_MENU')[0];
@@ -2702,7 +2719,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       };
       this.ShowUserManual = () => {
         const fr = SdcUiI18n.isFrench();
-        const version = HtmlEscape(SDC_PUBLIC_RELEASE_VERSION);
+        const version = HtmlEscape(SDC_DISPLAYED_VERSION);
         const minimum = HtmlEscape(SDC_MINIMUM_SUPPORTED_VERSION);
         const title = fr ? '📖 Manuel d’utilisation SimpleDiscordCryptV2' : '📖 SimpleDiscordCryptV2 user manual';
         const body = fr ? `
@@ -23059,6 +23076,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
     if (registry?.devices && typeof registry.devices === 'object') {
       for (const record of Object.values(registry.devices)) {
         if (!record || record.revokedAt || record.deviceTrust === 'pending') continue;
+        if (record.devicePublicKey == null) continue;
         const id = String(record.deviceId || '');
         const isCurrentLocal = !!localDevice && String(localDevice.accountId || '') === account && id === String(localDevice.deviceId || '');
         if (!isCurrentLocal && !sdcDeviceRecordMeetsMinimumVersion(record))
@@ -37015,6 +37033,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
         if (!old && !source.revokedAt && !sticky && source.sdcMinimumVersionCompatible !== false &&
             source.pqPrekeyBindingCurrent !== false && !source.headerEncryptionImportRequiredChannels?.length) continue;
         const target = deviceRow(account, id);
+        if (!old && source.deviceTrust === 'pending') target.deviceTrust = 'pending';
         if (source.revokedAt || target.revokedAt) target.revokedAt = Math.max(time(source.revokedAt), time(target.revokedAt)) || Date.now();
         for (const field of ['pqEverHybrid', 'pqRatchetEverLive', 'pqOfflineHybridEverSeen'])
           if (source[field] === true) target[field] = true;
@@ -40204,6 +40223,7 @@ ${HeaderBarSelector}, ${HeaderBarChildrenSelector}, ${HeaderBarSelectors.join(',
       const deviceId = String(record.deviceId || '');
       if (deviceId !== String(registryId) || !isValidRatchetDeviceId(deviceId))
         throw new Error('SDC4 peer device registry contains an invalid active device id');
+      if (record.devicePublicKey == null) continue;
       if (typeof record.devicePublicKey !== 'string' || !record.devicePublicKey)
         throw new Error('SDC4 peer device registry active device has no public key');
       active.push(deviceId);
